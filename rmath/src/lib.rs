@@ -3,10 +3,10 @@
 //! Functions follow R's names and argument order (`dnorm(x, mean, sd, log)`,
 //! `pnorm(q, mean, sd, lower_tail, log_p)`, ...), and are written to stay
 //! accurate in the tails and on the log scale.
-
 pub mod distributions;
 pub mod error;
 pub mod integration;
+mod special;
 
 pub use distributions::beta::{dbeta, lbeta, pbeta};
 pub use distributions::binomial::{dbinom, pbinom};

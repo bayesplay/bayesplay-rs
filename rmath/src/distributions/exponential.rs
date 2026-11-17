@@ -39,8 +39,8 @@ pub fn pexp(q: f64, rate: f64, lower_tail: bool, log_p: bool) -> Result<f64> {
         // log(CDF) = log(1 - exp(-rate*q)) = log(-expm1(-rate*q))
         (true, true) => Ok(cdf.ln()),
         (true, false) => Ok(cdf),
-        // log(SF) = log(exp(-rate*q)) = -rate*q
-        (false, true) => Ok(sf.ln()),
+        // log(SF) = -rate*q exactly (ln of the underflowing exp was -inf)
+        (false, true) => Ok(neg_rate_q),
         (false, false) => Ok(sf),
     }
 }

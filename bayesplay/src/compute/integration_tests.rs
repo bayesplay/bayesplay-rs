@@ -12,7 +12,7 @@
 mod audit_regression_tests {
     use crate::prelude::*;
     use approx::assert_relative_eq;
-    use statrs::distribution::{Continuous, StudentsT};
+    use statrs::predidistribution::{Continuous, StudentsT};
 
     #[test]
     fn scalar_point_predictives_normalize_in_observation_space() {

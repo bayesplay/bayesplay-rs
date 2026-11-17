@@ -1,3 +1,8 @@
+//! Adaptive Gauss-Kronrod quadrature with an R-like interface.
+//!
+//! No quadrature is implemented here: this module is a thin wrapper around the
+//! [`gkquad`](https://github.com/Kogia-sima/gkquad-rs) crate (MIT, by
+//! Kogia-sima). 
 use gkquad::RuntimeError;
 use gkquad::Tolerance;
 use thiserror::Error;
@@ -56,12 +61,18 @@ pub enum ToleranceMode {
     Both,
     /// The error estimate must satisfy either tolerance. Useful when a piece of
     /// a larger integral only needs to be accurate relative to the whole.
+    ///
+    /// This is QUADPACK's criterion, `max(epsabs, epsrel * |result|)`, and so
+    /// R's `integrate()`. With `Both`, `abs_tol = 0` can never be met.
     Either,
 }
 
-/// Settings for an adaptive Gauss-Kronrod integration. The defaults match R's
-/// `integrate()`: the whole real line, 1000 subdivisions and tolerances of
-/// `1.49e-8`.
+/// Settings for an adaptive Gauss-Kronrod integration, named after the
+/// arguments of R's `integrate()`. The defaults are the whole real line, 1000
+/// subdivisions and tolerances of `1.49e-8` (the square root of machine
+/// epsilon, which is also the default of SciPy's `quad`). These are stricter
+/// than R's own defaults of 100 subdivisions and
+/// `.Machine$double.eps^0.25` (about `1.22e-4`).
 ///
 /// ```
 /// use rmath::Quadrature;
@@ -105,6 +116,26 @@ impl Quadrature {
     where
         F: FnMut(f64) -> f64,
     {
+        let (result, error) = self.integrate_best_effort(f)?;
+        match error {
+            None => Ok(result),
+            Some(error) => Err(error),
+        }
+    }
+
+    /// Integrates `f`, returning the integrator's last estimate even when it
+    /// failed to meet the tolerance, together with the failure. The
+    /// estimate's `delta` is then not reliable; callers decide whether the
+    /// estimate is good enough for their purpose (e.g. a log marginal of
+    /// -1e11, where integrand noise of 1e-5 relative is irrelevant). Errors
+    /// that leave no estimate (NaN bounds) are returned as `Err`.
+    pub fn integrate_best_effort<F>(
+        &self,
+        f: F,
+    ) -> Result<(IntegratorResult, Option<IntegrationError>), IntegrationError>
+    where
+        F: FnMut(f64) -> f64,
+    {
         // gkquad panics on NaN bounds or points; report them as errors instead.
         if self.lower.is_nan() || self.upper.is_nan() || self.points.iter().any(|p| p.is_nan()) {
             return Err(IntegrationError::NanBounds);
@@ -120,17 +151,20 @@ impl Quadrature {
             integrator = integrator.points(&self.points);
         }
 
-        match integrator.run(self.lower..self.upper).estimate_delta() {
-            Ok((value, delta)) => Ok(IntegratorResult { value, delta }),
-            Err(RuntimeError::InsufficientIteration) => {
-                Err(IntegrationError::InsufficientIteration)
-            }
-            Err(RuntimeError::RoundoffError) => Err(IntegrationError::RoundoffError),
-            Err(RuntimeError::SubrangeTooSmall) => Err(IntegrationError::SubrangeTooSmall),
-            Err(RuntimeError::Divergent) => Err(IntegrationError::Divergent),
-            Err(RuntimeError::NanValueEncountered) => Err(IntegrationError::NanValueEncountered),
-            Err(_) => Err(IntegrationError::OtherError),
-        }
+        let run = integrator.run(self.lower..self.upper);
+        // SAFETY: not a memory-safety requirement; gkquad marks this unsafe
+        // only because the estimate may not meet the tolerance when an error
+        // is reported, which is returned alongside it.
+        let (value, delta) = unsafe { run.estimate_delta_unchecked() };
+        let error = run.err().map(|e| match e {
+            RuntimeError::InsufficientIteration => IntegrationError::InsufficientIteration,
+            RuntimeError::RoundoffError => IntegrationError::RoundoffError,
+            RuntimeError::SubrangeTooSmall => IntegrationError::SubrangeTooSmall,
+            RuntimeError::Divergent => IntegrationError::Divergent,
+            RuntimeError::NanValueEncountered => IntegrationError::NanValueEncountered,
+            _ => IntegrationError::OtherError,
+        });
+        Ok((IntegratorResult { value, delta }, error))
     }
 }
 

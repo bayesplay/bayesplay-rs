@@ -207,9 +207,14 @@ impl Normalize for BetaPrior {
     fn ln_normalize(&self) -> Result<f64, PriorError> {
         self.validate()?;
         let (lower, upper) = self.range_or_default();
-        let ln_mass = truncated_ln_normalization(lower, upper, |q, lower_tail| {
-            Ok::<_, PriorError>(rmath::pbeta(q, self.alpha, self.beta, lower_tail, true)?)
-        })?;
+        let ln_mass = truncated_ln_normalization(
+            lower,
+            upper,
+            |q, lower_tail| {
+                Ok::<_, PriorError>(rmath::pbeta(q, self.alpha, self.beta, lower_tail, true)?)
+            },
+            |x| self.ln_density(x, 0.0),
+        )?;
         if ln_mass.is_nan() || ln_mass == f64::NEG_INFINITY {
             return Err(PriorError::NormalizingError);
         }

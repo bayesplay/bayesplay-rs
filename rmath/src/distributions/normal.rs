@@ -1,5 +1,5 @@
 use crate::error::{Distribution, Error, Result, require_not_nan, require_positive};
-use statrs::distribution::{Continuous, ContinuousCDF};
+use statrs::distribution::Continuous;
 
 fn normal(mean: f64, sd: f64) -> Result<statrs::distribution::Normal> {
     require_not_nan(Distribution::Normal, "mean", mean)?;
@@ -12,27 +12,32 @@ fn normal(mean: f64, sd: f64) -> Result<statrs::distribution::Normal> {
     })
 }
 
+/// Normal distribution function.
+///
+/// Computed from `Q(z) = P(Z > z) = erfc(z / sqrt(2)) / 2` with the `libm`
+/// crate's `erfc` (MIT OR Apache-2.0), a port of FreeBSD's `msun` `s_erf.c`
+/// (Copyright (C) 1993 Sun Microsystems), which is accurate to ~1 ulp. statrs'
+/// `erfc`, used here before, is only good to ~1e-10 relative (e.g. 8.6e-11 at
+/// z = -1).
 pub fn pnorm(q: f64, mean: f64, sd: f64, lower_tail: bool, log_p: bool) -> Result<f64> {
-    let dist = normal(mean, sd)?;
-
-    match (lower_tail, log_p) {
-        (true, true) => Ok(if q > mean {
-            (-dist.sf(q)).ln_1p()
-        } else {
-            ln_upper_tail((mean - q) / sd)
-        }),
-        (true, false) => Ok(dist.cdf(q)),
-        (false, true) => Ok(if q < mean {
-            (-dist.cdf(q)).ln_1p()
-        } else {
-            ln_upper_tail((q - mean) / sd)
-        }),
-        (false, false) => Ok(dist.sf(q)),
-    }
+    normal(mean, sd)?;
+    let z = (q - mean) / sd;
+    // The requested tail is the upper tail at `t`.
+    let t = if lower_tail { -z } else { z };
+    Ok(match log_p {
+        true if t < 0.0 => (-upper_tail(-t)).ln_1p(),
+        true => ln_upper_tail(t),
+        false => upper_tail(t),
+    })
 }
 
-/// Beyond this many standard deviations `Q(z) = P(Z > z)` is evaluated by its
-/// asymptotic expansion, since statrs' value underflows near z = 38.
+/// `Q(z) = P(Z > z)` for a standard normal `Z`.
+fn upper_tail(z: f64) -> f64 {
+    0.5 * libm::erfc(z / core::f64::consts::SQRT_2)
+}
+
+/// Beyond this many standard deviations `Q(z)` is evaluated by its asymptotic
+/// expansion, since `erfc` underflows near z = 38.
 const ASYMPTOTIC_TAIL_Z: f64 = 30.0;
 
 /// `ln P(Z > z)` for a standard normal `Z` and `z >= 0`, accurate however far
@@ -42,14 +47,15 @@ fn ln_upper_tail(z: f64) -> f64 {
         return f64::NAN;
     }
     if z < ASYMPTOTIC_TAIL_Z {
-        let standard = statrs::distribution::Normal::new(0.0, 1.0).expect("standard normal");
-        return standard.sf(z).ln();
+        return upper_tail(z).ln();
     }
     if z.is_infinite() {
         return f64::NEG_INFINITY;
     }
     // Q(z) = phi(z) / z * (1 - 1/z^2 + 3/z^4 - 15/z^6 + 105/z^8 - ...); at
-    // z >= 30 the terms after these are below 1e-14 relative.
+    // z >= 30 the terms after these are below 1e-14 relative. This is the
+    // standard asymptotic expansion of the normal tail (Abramowitz & Stegun
+    // 26.2.12; DLMF 7.12.1 for erfc), not code from a package.
     let w = 1.0 / (z * z);
     let series = 1.0 - w * (1.0 - 3.0 * w * (1.0 - 5.0 * w * (1.0 - 7.0 * w * (1.0 - 9.0 * w))));
     -0.5 * z * z - 0.5 * (2.0 * core::f64::consts::PI).ln() - z.ln() + series.ln()

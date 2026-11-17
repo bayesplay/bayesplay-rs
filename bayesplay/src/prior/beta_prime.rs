@@ -10,6 +10,10 @@ use crate::common::{Range, Validate, truncated_ln_normalization};
 /// `X / (1 + X) ~ Beta(alpha, alpha)`.
 /// The distribution is reciprocal-symmetric and places half its mass on
 /// either side of one.
+///
+/// This is the prior on a variance ratio proposed by Dablander, van den Bergh,
+/// Wagenmakers & Ly (arXiv:2003.06278) and used by the R package
+/// [bfvartest](https://github.com/fdabl/bfvartest)
 #[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq)]
 pub struct BetaPrimePrior {
     pub alpha: f64,
@@ -80,8 +84,12 @@ impl Normalize for BetaPrimePrior {
     fn ln_normalize(&self) -> Result<f64, PriorError> {
         self.validate()?;
         let (lower, upper) = self.range_or_default();
-        let ln_mass =
-            truncated_ln_normalization(lower, upper, |x, lower_tail| self.ln_cdf(x, lower_tail))?;
+        let ln_mass = truncated_ln_normalization(
+            lower,
+            upper,
+            |x, lower_tail| self.ln_cdf(x, lower_tail),
+            |x| self.ln_density(x, 0.0),
+        )?;
         if ln_mass.is_nan() || ln_mass == f64::NEG_INFINITY {
             return Err(PriorError::NormalizingError);
         }

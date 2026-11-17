@@ -2,10 +2,12 @@
 name = "rmath"
 version = "0.1.0"
 edition = "2024"
+license = "GPL-2.0-or-later"
 
 [dependencies]
 gkquad = { version = "0.0.4", default-features = false, features = ["std"] }
 statrs = "0.16.0"
+libm = "0.2.11"
 thiserror = "2.0.12"
 serde = { version = "1.0.197", features = ["derive"], optional = true }
 

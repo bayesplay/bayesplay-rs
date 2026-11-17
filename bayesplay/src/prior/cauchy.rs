@@ -169,10 +169,15 @@ impl Normalize for CauchyPrior {
 
     fn ln_normalize(&self) -> Result<f64, PriorError> {
         let (lower, upper) = self.range_or_default();
-        let ln_mass = truncated_ln_normalization(lower, upper, |x, lower_tail| {
-            rmath::pcauchy(x, self.location, self.scale, lower_tail, true)
-                .map_err(PriorError::DistributionError)
-        })?;
+        let ln_mass = truncated_ln_normalization(
+            lower,
+            upper,
+            |x, lower_tail| {
+                rmath::pcauchy(x, self.location, self.scale, lower_tail, true)
+                    .map_err(PriorError::DistributionError)
+            },
+            |x| self.ln_density(x, 0.0),
+        )?;
         if ln_mass.is_nan() || ln_mass == f64::NEG_INFINITY {
             return Err(PriorError::NormalizingError);
         }

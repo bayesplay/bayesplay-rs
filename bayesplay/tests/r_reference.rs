@@ -587,6 +587,12 @@ mod variance_model_tests {
 
     #[test]
     fn variance_ratio_bayes_factors_match_r_references() {
+        // BF10 (beta-prime prior vs the point null r = 1), to 6 digits.
+        // Four match bfvartest's onesd_test(n = df + 1, s = sqrt(u),
+        // popsd = 1, u = alpha) exactly. For (29, 1.25, 2.16) and
+        // (99, 0.8, 0.5) bfvartest's integrate() is off (0.357031, 0.177152);
+        // the values here are the exact ones (mpmath: 0.3571139904,
+        // 0.1771457977). See bfvartest_reference.rs for the full grid.
         let references = [
             (6.0, 1.6, 0.5, 0.321_085),
             (6.0, 1.6, 4.5, 0.776_653),

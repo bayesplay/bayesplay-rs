@@ -1,5 +1,5 @@
+use crate::distributions::beta::{ln_beta_accurate, ln_beta_tails};
 use crate::error::{Distribution, Error, Result, require};
-use statrs::distribution::{Discrete, DiscreteCDF};
 
 fn binomial(size: f64, prob: f64) -> Result<statrs::distribution::Binomial> {
     // `as u64` would silently truncate (or saturate) a non-integer or negative size.
@@ -27,30 +27,43 @@ fn binomial(size: f64, prob: f64) -> Result<statrs::distribution::Binomial> {
 
 /// Binomial probability mass. As in R, the mass is 0 at any `x` that is not a
 /// whole number in `0..=size`.
+///
+/// `ln C(n, k) = -ln(n + 1) - ln B(k + 1, n - k + 1)`, with the beta function
+/// from `ln_beta_accurate`: statrs' `ln_pmf`, used here before, differenced
+/// log-gammas of ~1e6 at n = 1e5 and was off by 1.3e-10.
 pub fn dbinom(x: f64, size: f64, prob: f64, log: bool) -> Result<f64> {
-    let dist = binomial(size, prob)?;
+    binomial(size, prob)?;
     if !(0.0..=size).contains(&x) || x.fract() != 0.0 {
         return Ok(if log { f64::NEG_INFINITY } else { 0.0 });
     }
-    Ok(if log {
-        dist.ln_pmf(x as u64)
+    let (k, n) = (x, size);
+    let ln_mass = if prob == 0.0 {
+        if k == 0.0 { 0.0 } else { f64::NEG_INFINITY }
+    } else if prob == 1.0 {
+        if k == n { 0.0 } else { f64::NEG_INFINITY }
     } else {
-        dist.pmf(x as u64)
-    })
+        -(n + 1.0).ln() - ln_beta_accurate(k + 1.0, n - k + 1.0)
+            + k * prob.ln()
+            + (n - k) * (-prob).ln_1p()
+    };
+    Ok(if log { ln_mass } else { ln_mass.exp() })
 }
 
+/// Binomial distribution function, from `P(X <= k) = I_{1-p}(n - k, k + 1)`
 pub fn pbinom(x: f64, size: f64, prob: f64, lower_tail: bool, log_p: bool) -> Result<f64> {
-    let dist = binomial(size, prob)?;
-    let (cdf, sf) = if x < 0.0 {
-        (0.0, 1.0)
+    binomial(size, prob)?;
+    let (ln_lower, ln_upper) = if x.is_nan() {
+        (f64::NAN, f64::NAN)
+    } else if x < 0.0 {
+        (f64::NEG_INFINITY, 0.0)
     } else if x >= size {
-        (1.0, 0.0)
+        (0.0, f64::NEG_INFINITY)
     } else {
-        let k = x.floor() as u64;
-        (dist.cdf(k), dist.sf(k))
+        let k = x.floor();
+        ln_beta_tails(size - k, k + 1.0, 1.0 - prob, prob)
     };
-    let p = if lower_tail { cdf } else { sf };
-    Ok(if log_p { p.ln() } else { p })
+    let ln_p = if lower_tail { ln_lower } else { ln_upper };
+    Ok(if log_p { ln_p } else { ln_p.exp() })
 }
 
 #[cfg(test)]

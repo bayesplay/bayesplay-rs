@@ -1,5 +1,4 @@
 use serde::{Deserialize, Serialize};
-use statrs::function::gamma::ln_gamma;
 
 use super::{LikelihoodError, Observation};
 use crate::common::{LogFunction, Validate};
@@ -7,8 +6,16 @@ use crate::common::{LogFunction, Validate};
 /// Likelihood for a population variance ratio.
 ///
 /// `u` is the observed variance ratio and `df` is its degrees of freedom. The
-/// parameter evaluated by [`Function::function`] is the population variance
+/// parameter evaluated by [`Function::function`](crate::prelude::Function::function) is the population variance
 /// ratio `r = sigma^2 / sigma0^2`.
+///
+/// Together with [`BetaPrimePrior`](crate::prelude::BetaPrimePrior) this is the
+/// one-sample model of Dablander, van den Bergh, Wagenmakers & Ly, "Default
+/// Bayes Factors for Testing the (In)equality of Several Population Variances"
+/// (arXiv:2003.06278), implemented in the R package
+/// [bfvartest](https://github.com/fdabl/bfvartest) (GPL-3 or later). The
+/// density here is derived from the chi-squared distribution of `df * u / r`;
+/// it is not a translation of that package's code.
 #[derive(Default, Clone, Copy, Serialize, Deserialize, Debug, PartialEq, PartialOrd)]
 pub struct VarianceRatioLikelihood {
     pub u: f64,
@@ -31,20 +38,12 @@ impl LogFunction<LikelihoodError> for VarianceRatioLikelihood {
             return Ok(f64::NEG_INFINITY);
         }
 
-        let log_r = r.ln();
-        let log_scaled_observation = self.df.ln() + self.u.ln() - log_r;
-        let half_df = self.df / 2.0;
-        let exponential_term = if log_scaled_observation > f64::MAX.ln() {
-            f64::INFINITY
-        } else {
-            log_scaled_observation.exp() / 2.0
-        };
-        Ok(
-            self.df.ln() - log_r + (half_df - 1.0) * log_scaled_observation
-                - exponential_term
-                - half_df * std::f64::consts::LN_2
-                - ln_gamma(half_df),
-        )
+        // u has the density (df / r) f(df u / r) of a chi-squared with df
+        // degrees of freedom; rmath::dchisq stays accurate at large df.
+        let scaled = self.df * self.u / r;
+        let ln_chisq =
+            rmath::dchisq(scaled, self.df, true).map_err(LikelihoodError::DistributionError)?;
+        Ok(self.df.ln() - r.ln() + ln_chisq)
     }
 }
 

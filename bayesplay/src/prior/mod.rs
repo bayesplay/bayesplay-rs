@@ -449,7 +449,25 @@ impl Prior {
             Prior::Normal(p) => Some((p.mean, p.sd)),
             Prior::Cauchy(p) => Some((p.location, p.scale)),
             Prior::StudentT(p) => Some((p.mean, p.sd)),
-            Prior::Point(_) | Prior::Uniform(_) | Prior::Beta(_) | Prior::BetaPrime(_) => None,
+            // The mode where it is interior, else the mean, with the sd.
+            Prior::Beta(p) => {
+                let (a, b) = (p.alpha, p.beta);
+                let sd = (a * b / ((a + b).powi(2) * (a + b + 1.0))).sqrt();
+                let centre = if a > 1.0 && b > 1.0 {
+                    (a - 1.0) / (a + b - 2.0)
+                } else {
+                    a / (a + b)
+                };
+                Some((centre, sd))
+            }
+            // BetaPrime(a, a) has median 1 and mode (a - 1) / (a + 1); its log
+            // has sd ~ sqrt(2 / a) for large a.
+            Prior::BetaPrime(p) => {
+                let a = p.alpha;
+                let centre = if a > 1.0 { (a - 1.0) / (a + 1.0) } else { 1.0 };
+                Some((centre, (2.0 / a).sqrt()))
+            }
+            Prior::Point(_) | Prior::Uniform(_) => None,
         }
     }
 

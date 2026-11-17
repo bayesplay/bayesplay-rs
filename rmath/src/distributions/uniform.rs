@@ -1,5 +1,5 @@
 use crate::error::{Distribution, Error, Result, require, require_finite};
-use statrs::distribution::{Continuous, ContinuousCDF};
+use statrs::distribution::Continuous;
 
 fn uniform(min: f64, max: f64) -> Result<statrs::distribution::Uniform> {
     require_finite(Distribution::Uniform, "min", min)?;
@@ -19,15 +19,17 @@ fn uniform(min: f64, max: f64) -> Result<statrs::distribution::Uniform> {
     })
 }
 
+/// Uniform distribution function. Each tail is computed directly,
+/// `(x - min) / (max - min)` or `(max - x) / (max - min)`: the upper tail as
+/// `1 - cdf`, used here before, lost ~1e-5 relative near `max`.
 pub fn punif(x: f64, min: f64, max: f64, lower_tail: bool, log_p: bool) -> Result<f64> {
-    let dist = uniform(min, max)?;
-
-    match (lower_tail, log_p) {
-        (true, true) => Ok(dist.cdf(x).ln()),
-        (true, false) => Ok(dist.cdf(x)),
-        (false, true) => Ok((1.0 - dist.cdf(x)).ln()),
-        (false, false) => Ok(1.0 - dist.cdf(x)),
+    uniform(min, max)?;
+    if x.is_nan() {
+        return Ok(f64::NAN);
     }
+    let distance = if lower_tail { x - min } else { max - x };
+    let p = (distance / (max - min)).clamp(0.0, 1.0);
+    Ok(if log_p { p.ln() } else { p })
 }
 
 pub fn dunif(x: f64, min: f64, max: f64, log: bool) -> Result<f64> {

@@ -1,5 +1,5 @@
 use crate::error::{Distribution, Error, Result, require_not_nan, require_positive};
-use statrs::distribution::{Cauchy, Continuous};
+use statrs::distribution::Cauchy;
 
 fn cauchy(location: f64, scale: f64) -> Result<Cauchy> {
     require_not_nan(Distribution::Cauchy, "location", location)?;
@@ -12,13 +12,21 @@ fn cauchy(location: f64, scale: f64) -> Result<Cauchy> {
     })
 }
 
+/// Cauchy density, `1 / (pi s (1 + z^2))` with `z = (x - location) / s`.
 pub fn dcauchy(x: f64, location: f64, scale: f64, log: bool) -> Result<f64> {
-    let dist = cauchy(location, scale)?;
-
-    match log {
-        true => Ok(dist.ln_pdf(x)),
-        false => Ok(dist.pdf(x)),
-    }
+    cauchy(location, scale)?;
+    let z = (x - location) / scale;
+    let ln_one_plus_z2 = if z.abs() > 1e100 {
+        2.0 * z.abs().ln() + (z * z).recip().ln_1p()
+    } else {
+        (z * z).ln_1p()
+    };
+    let ln_density = if z.is_nan() {
+        f64::NAN
+    } else {
+        -(core::f64::consts::PI * scale).ln() - ln_one_plus_z2
+    };
+    Ok(if log { ln_density } else { ln_density.exp() })
 }
 
 pub fn pcauchy(q: f64, location: f64, scale: f64, lower_tail: bool, log_p: bool) -> Result<f64> {

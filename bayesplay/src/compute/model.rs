@@ -1,5 +1,4 @@
 //! Bayesian model computation.
-//!
 //! This module provides types for combining priors and likelihoods into models,
 //! and computing posteriors, marginal likelihoods, and predictive distributions.
 
@@ -306,6 +305,39 @@ const MERGE_CUTS_WIDTHS: f64 = 0.5;
 /// widths wide.
 const MODE_TOLERANCE_WIDTHS: f64 = 0.05;
 
+/// When a piece cannot meet its tolerance, its estimate is still used if its
+/// estimated relative error is below this times |ln m| (so the log marginal
+/// is accurate to about this relative to itself) ...
+const BEST_EFFORT_LOG_ACCURACY: f64 = 1e-9;
+
+/// ... and below this in any case.
+const BEST_EFFORT_MAX_ERROR: f64 = 0.1;
+
+/// A boundary mode whose decay width is below this many double spacings is
+/// integrated analytically (`f(b) w`), since quadrature cannot sample it.
+const UNRESOLVABLE_SPACINGS: f64 = 64.0;
+
+/// An existing window covers the mode's own only if it is at most this many
+/// times wider.
+const MODE_WINDOW_COVERED: f64 = 4.0;
+
+/// A core piece longer than this many (narrowest) peak widths, other than
+/// the mode's, is integrated outward in growing steps like a tail.
+const CORE_STEP_WIDTHS: f64 = 64.0;
+
+/// The first tail piece beyond a window spans this many (narrowest) peak
+/// widths; each further piece is twice as wide as the last.
+const TAIL_FIRST_STEP_WIDTHS: f64 = 8.0;
+
+/// A tail is integrated piece by piece until the kernel has fallen by
+/// `e^-TAIL_DROP` from its peak and the last piece held less than
+/// `e^-TAIL_DROP` of the core's mass.
+const TAIL_DROP: f64 = 40.0;
+
+/// At most this many stepped pieces per tail (the widths double, so 64
+/// pieces reach 2^64 widths); the rest is then integrated in one piece.
+const TAIL_MAX_STEPS: usize = 64;
+
 /// Returns the natural log of the integral of `exp(ln_f)` over
 /// `[lower, upper]`, either of which may be infinite.
 ///
@@ -323,7 +355,11 @@ const MODE_TOLERANCE_WIDTHS: f64 = 0.05;
 /// window centres and `landmarks` (other places mass may concentrate, such as a
 /// wide prior's centre) and gets a window too, since the product of two peaks
 /// can concentrate between them. The windows are integrated first, then the
-/// tails to a tolerance relative to the windows' mass.
+/// tails to a tolerance relative to the windows' mass. Each tail is integrated
+/// outward from its window's edge in pieces that double in width (from
+/// [`TAIL_FIRST_STEP_WIDTHS`] widths), until the kernel has died away, so
+/// that mass just outside a window, e.g. from a skewed peak, always lies near
+/// a break point.
 ///
 /// The first evaluation error raised by `ln_f` is returned instead of being
 /// silently turned into zero mass.
@@ -399,12 +435,20 @@ where
         }
     }
     let (mode, peak) = best;
-    if let Some(width) = curvature_width(&eval, mode, min_width, lower, upper)?
-        && !windows
-            .iter()
-            .any(|&(centre, w)| (centre - mode).abs() < w.min(width))
+    let mode_width = curvature_width(&eval, mode, min_width, lower, upper)?;
+
+    if let Some(width) = mode_width
+        && (mode == lower || mode == upper)
+        && peak.is_finite()
+        && width < UNRESOLVABLE_SPACINGS * f64::EPSILON * mode.abs().max(f64::MIN_POSITIVE)
     {
-        // Only a mode away from every existing window needs one of its own.
+        return Ok(peak + width.ln());
+    }
+    if let Some(width) = mode_width
+        && !windows.iter().any(|&(centre, w)| {
+            (centre - mode).abs() < w.min(width) && w <= MODE_WINDOW_COVERED * width
+        })
+    {
         windows.push((mode, width));
     }
     let scale = if peak.is_finite() { peak } else { 0.0 };
@@ -477,15 +521,25 @@ where
                         lower
                     })
             };
-            let abs_tol = ln_abs_tol.map_or(defaults.abs_tol, |l| (l - piece_scale).exp());
-            let result = Quadrature {
+            let abs_tol = ln_abs_tol.map_or_else(
+                || {
+                    let length = upper - lower;
+                    if length.is_finite() {
+                        defaults.abs_tol * length.max(1.0)
+                    } else {
+                        defaults.abs_tol
+                    }
+                },
+                |l| (l - piece_scale).exp(),
+            );
+            let attempt = Quadrature {
                 lower,
                 upper,
                 abs_tol,
                 tolerance,
                 ..Default::default()
             }
-            .integrate(|t: f64| {
+            .integrate_best_effort(|t: f64| {
                 // dx = |x| du when x = sign * e^u.
                 let (x, ln_jacobian) = if sign == 0.0 {
                     (t, 0.0)
@@ -504,15 +558,50 @@ where
                     }
                 }
             });
-            match error.take() {
-                Some(e) => Err(IntegralError::from(e)),
-                None => Ok(piece_scale + result?.value.ln()),
+            if let Some(e) = error.take() {
+                return Err(IntegralError::from(e));
             }
+            let (result, failure) = attempt?;
+            if let Some(failure) = failure {
+                let relative = result.delta / result.value;
+                let acceptable = (BEST_EFFORT_LOG_ACCURACY * piece_scale.abs().max(1.0))
+                    .min(BEST_EFFORT_MAX_ERROR);
+                if !(result.value > 0.0 && result.value.is_finite() && relative <= acceptable) {
+                    return Err(IntegralError::Integration(failure));
+                }
+            }
+            Ok(piece_scale + result.value.ln())
         };
 
+    let pieces: Vec<(f64, f64)> = core_pieces.windows(2).map(|w| (w[0], w[1])).collect();
+    let first = pieces
+        .iter()
+        .position(|&(a, b)| a <= mode && mode <= b)
+        .unwrap_or(0);
     let mut ln_core = f64::NEG_INFINITY;
-    for piece in core_pieces.windows(2) {
-        let ln_piece = ln_integrate_piece(piece[0], piece[1], None, ToleranceMode::Both)?;
+    for (i, &(a, b)) in std::iter::once(&pieces[first])
+        .chain(pieces[..first].iter())
+        .chain(pieces[first + 1..].iter())
+        .enumerate()
+    {
+        let ln_piece = if i == 0 || !ln_core.is_finite() {
+            ln_integrate_piece(a, b, None, ToleranceMode::Both)?
+        } else {
+            let ln_tol = Some(defaults.rel_tol.ln() + ln_core);
+            if b - a > CORE_STEP_WIDTHS * unit {
+                let (edge, end) = if b <= mode { (b, a) } else { (a, b) };
+                step_outward(
+                    &mut ln_integrate_piece,
+                    &eval,
+                    (edge, end),
+                    unit,
+                    (ln_tol, ToleranceMode::Either),
+                    (ln_core, scale),
+                )?
+            } else {
+                ln_integrate_piece(a, b, ln_tol, ToleranceMode::Either)?
+            }
+        };
         ln_core = ln_add_exp(ln_core, ln_piece);
     }
 
@@ -525,15 +614,69 @@ where
         (None, ToleranceMode::Both)
     };
     let mut ln_total = ln_core;
-    for (a, b) in [(lower, core_lower), (core_upper, upper)] {
-        if a < b {
-            ln_total = ln_add_exp(ln_total, ln_integrate_piece(a, b, ln_tail_tol, tail_mode)?);
-        }
+    for (edge, end) in [(core_lower, lower), (core_upper, upper)] {
+        let ln_tail = step_outward(
+            &mut ln_integrate_piece,
+            &eval,
+            (edge, end),
+            unit,
+            (ln_tail_tol, tail_mode),
+            (ln_core, scale),
+        )?;
+        ln_total = ln_add_exp(ln_total, ln_tail);
     }
     Ok(ln_total)
 }
 
+fn step_outward(
+    piece: &mut impl FnMut(f64, f64, Option<f64>, ToleranceMode) -> Result<f64, IntegralError>,
+    eval: &impl Fn(f64) -> Result<f64, IntegralError>,
+    (edge, end): (f64, f64),
+    unit: f64,
+    (ln_abs_tol, tolerance): (Option<f64>, ToleranceMode),
+    (ln_reference, scale): (f64, f64),
+) -> Result<f64, IntegralError> {
+    let direction = if end >= edge { 1.0 } else { -1.0 };
+    let ordered = |x: f64, y: f64| if direction > 0.0 { (x, y) } else { (y, x) };
+    // False once `near` reaches `end`, including when both are infinite
+    // (inf - inf is NaN).
+    let remaining = |near: f64| (end - near) * direction > 0.0;
+    let mut total = f64::NEG_INFINITY;
+    let mut near = edge;
+    let mut step = TAIL_FIRST_STEP_WIDTHS * unit;
+    for _ in 0..TAIL_MAX_STEPS {
+        if !remaining(near) {
+            break;
+        }
+        let far = near + direction * step;
+        if !far.is_finite() || (far - end) * direction >= 0.0 {
+            let (a, b) = ordered(near, end);
+            total = ln_add_exp(total, piece(a, b, ln_abs_tol, tolerance)?);
+            near = end;
+            break;
+        }
+        let (a, b) = ordered(near, far);
+        let ln_piece = piece(a, b, ln_abs_tol, tolerance)?;
+        total = ln_add_exp(total, ln_piece);
+        near = far;
+        step *= 2.0;
+        // Written so that a NaN counts as negligible.
+        let significant = ln_piece > ln_reference - TAIL_DROP;
+        if !significant && eval(far)? < scale - TAIL_DROP {
+            break;
+        }
+    }
+    // The rest, beyond where the kernel has died away (or after
+    // TAIL_MAX_STEPS pieces).
+    if remaining(near) {
+        let (a, b) = ordered(near, end);
+        total = ln_add_exp(total, piece(a, b, ln_abs_tol, tolerance)?);
+    }
+    Ok(total)
+}
+
 /// `ln(exp(a) + exp(b))` without overflow; `-inf` acts as zero.
+/// R's Mathlib has the same formula as `logspace_add()` in `nmath/pgamma.c`.
 fn ln_add_exp(a: f64, b: f64) -> f64 {
     let (high, low) = if a >= b { (a, b) } else { (b, a) };
     if low == f64::NEG_INFINITY {
@@ -594,12 +737,44 @@ fn curvature_width(
     } else {
         1e-3 * mode.abs().max(1.0)
     };
-    if !(mode - h > lower && mode + h < upper) {
+    let h = if (upper - lower).is_finite() {
+        h.min(1e-3 * (upper - lower))
+    } else {
+        h
+    };
+    let (inside_left, inside_right) = (mode - h > lower, mode + h < upper);
+    let centre = f(mode)?;
+    if inside_left && inside_right {
+        let mut step = h;
+        while mode - step > lower && mode + step < upper && step.is_finite() {
+            let (left, right) = (f(mode - step)?, f(mode + step)?);
+            let curvature = (left - 2.0 * centre + right) / (step * step);
+            if curvature.is_finite() && curvature < 0.0 {
+                let width = (-curvature).sqrt().recip();
+                let noise = 4.0 * f64::EPSILON * centre.abs().max(1.0) / (step * step);
+                if step <= 1e-2 * width && noise <= 1e-3 * -curvature {
+                    return Ok(Some(width));
+                }
+                if step > 1e-2 * width {
+                    // The step is already coarse relative to the peak; the
+                    // estimate is the best available.
+                    return Ok(Some(width));
+                }
+            }
+            step *= 10.0;
+        }
         return Ok(None);
     }
-    let (left, centre, right) = (f(mode - h)?, f(mode)?, f(mode + h)?);
-    let curvature = (left - 2.0 * centre + right) / (h * h);
-    Ok((curvature.is_finite() && curvature < 0.0).then(|| (-curvature).sqrt().recip()))
+    // On (or within h of) a boundary: decay rate into the interior.
+    let side = if inside_right {
+        1.0
+    } else if inside_left {
+        -1.0
+    } else {
+        return Ok(None);
+    };
+    let decay = (centre - f(mode + side * h)?) / h;
+    Ok((decay.is_finite() && decay > 0.0).then(|| decay.recip()))
 }
 
 /// A posterior distribution computed from a Bayesian model.
