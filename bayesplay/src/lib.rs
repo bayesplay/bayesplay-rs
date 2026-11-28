@@ -148,7 +148,7 @@ pub mod prelude {
 
     // For computing Bayes factors
     pub use crate::common::Auc;
-    pub use crate::compute::model::IntegralError;
+    pub use crate::common::IntegralError;
     pub use crate::compute::model::Model;
     pub use crate::compute::model::Posterior;
     pub use crate::compute::model::Predictive;

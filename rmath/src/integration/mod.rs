@@ -1,8 +1,14 @@
-//! Adaptive Gauss-Kronrod quadrature with an R-like interface.
+//! Adaptive quadrature and log-scale integration of densities.
 //!
-//! No quadrature is implemented here: this module is a thin wrapper around the
-//! [`gkquad`](https://github.com/Kogia-sima/gkquad-rs) crate (MIT, by
-//! Kogia-sima). 
+//! [`Quadrature`] uses the [`gkquad`](https://github.com/Kogia-sima/gkquad-rs)
+//! Gauss-Kronrod integrator (MIT, by Kogia-sima).
+
+mod log_kernel;
+mod truncation;
+
+pub use log_kernel::{LogIntegrationError, ln_integrate_kernel};
+pub use truncation::truncated_ln_normalization;
+
 use gkquad::RuntimeError;
 use gkquad::Tolerance;
 use thiserror::Error;

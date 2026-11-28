@@ -1,6 +1,11 @@
 use std::ops::{Div, Sub};
 
 use approx::{AbsDiffEq, RelativeEq};
+use rmath::{IntegrationError, integration::LogIntegrationError};
+use thiserror::Error;
+
+use crate::likelihood::LikelihoodError;
+use crate::prior::PriorError;
 
 /// Trait for validating distribution parameters.
 ///
@@ -320,100 +325,51 @@ pub trait Integrate<E, O>: Function<f64, f64, O> + Range {
     fn integrate(&self, lb: Option<f64>, ub: Option<f64>) -> Result<f64, E>;
 }
 
-/// The log of the probability mass in `[lower, upper]`: the normalizing
-/// constant of a truncated distribution. Computed from log CDF values so that
-/// a truncation interval far in a tail (e.g. a normal truncated to
-/// `[40, inf)`, mass ~1e-350) does not underflow.
-///
-/// `ln_cdf(x, lower_tail)` must return `ln P(X <= x)` (lower tail) or
-/// `ln P(X > x)`, and `ln_density` the untruncated log density. Returns `-inf`
-/// for an empty interval.
-///
-/// A narrow interval holds a mass tiny next to the tail it sits in, so the
-/// difference of the two tails cancels (e.g. N(0, 1) on [-1e-10, 1e-10] lost
-/// 6.7e-7 relative). Where the tails agree to within [`NARROW_INTERVAL_LN`]
-/// the mass is instead the integral of the density over the interval, which
-/// is smooth and nearly constant there; the CDF difference is kept if the
-/// quadrature fails.
-pub fn truncated_ln_normalization<E>(
-    lower: f64,
-    upper: f64,
-    mut ln_cdf: impl FnMut(f64, bool) -> Result<f64, E>,
-    ln_density: impl Fn(f64) -> Result<f64, E>,
-) -> Result<f64, E> {
-    Ok(match (lower.is_infinite(), upper.is_infinite()) {
-        (true, true) => 0.0,
-        (false, true) => ln_cdf(lower, false)?,
-        (true, false) => ln_cdf(upper, true)?,
-        (false, false) => {
-            // Subtract within whichever tail keeps both terms small, so the
-            // difference does not cancel.
-            let ln_lower = ln_cdf(lower, true)?;
-            let (ln_big, ln_small) = if ln_lower <= -std::f64::consts::LN_2 {
-                (ln_cdf(upper, true)?, ln_lower)
-            } else {
-                (ln_cdf(lower, false)?, ln_cdf(upper, false)?)
-            };
-            let difference = ln_big + ln_one_minus_exp(ln_small - ln_big);
-            if ln_small - ln_big > -NARROW_INTERVAL_LN
-                && let Some(integral) = ln_integrate_narrow(lower, upper, &ln_density)?
-            {
-                integral
-            } else {
-                difference
-            }
-        }
-    })
+/// Errors that can occur when evaluating or integrating a model.
+#[derive(Error, Debug)]
+pub enum IntegralError {
+    /// An error occurred with the prior distribution.
+    #[error("Error with prior: {0}")]
+    Prior(#[from] PriorError),
+    /// An error occurred with the likelihood function.
+    #[error("Error with likelihood: {0}")]
+    Likelihood(#[from] LikelihoodError),
+    /// The numerical integration algorithm failed.
+    #[error("Error with integration: {0}")]
+    Integration(#[from] IntegrationError),
+    /// The requested integration bounds are NaN or reversed.
+    #[error("Invalid integration bounds ({0}, {1})")]
+    InvalidBounds(f64, f64),
+    /// The model has no (finite, positive) mass, so it cannot be normalized.
+    #[error("Posterior requires a finite, positive normalizing constant, got {0}")]
+    DegeneratePosterior(f64),
 }
 
-/// When the two tails of a truncation interval agree to within this (on the
-/// log scale), their difference would lose `-log10(NARROW_INTERVAL_LN)` or more
-/// digits, and the mass is integrated instead.
-pub const NARROW_INTERVAL_LN: f64 = 0.01;
-
-/// `ln` of the integral of `exp(ln_density)` over a narrow finite interval,
-/// scaled to the density at its midpoint; `None` if the quadrature fails.
-fn ln_integrate_narrow<E>(
-    lower: f64,
-    upper: f64,
-    ln_density: &impl Fn(f64) -> Result<f64, E>,
-) -> Result<Option<f64>, E> {
-    let scale = ln_density(0.5 * (lower + upper))?;
-    if !scale.is_finite() {
-        return Ok(None);
-    }
-    let mut error = None;
-    let result = rmath::Quadrature {
-        lower,
-        upper,
-        abs_tol: 0.0,
-        rel_tol: 1e-13,
-        tolerance: rmath::ToleranceMode::Either,
-        ..Default::default()
-    }
-    .integrate(|x| match ln_density(x) {
-        Ok(v) => (v - scale).exp(),
-        Err(e) => {
-            error.get_or_insert(e);
-            f64::NAN
+impl<E> From<LogIntegrationError<E>> for IntegralError
+where
+    IntegralError: From<E>,
+{
+    fn from(error: LogIntegrationError<E>) -> Self {
+        match error {
+            LogIntegrationError::Evaluation(e) => Self::from(e),
+            LogIntegrationError::Integration(e) => Self::Integration(e),
         }
-    });
-    if let Some(e) = error {
-        return Err(e);
     }
-    Ok(result
-        .ok()
-        .filter(|r| r.value > 0.0 && r.value.is_finite())
-        .map(|r| scale + r.value.ln()))
 }
 
-/// `R_Log1_Exp` in `nmath/dpq.h`
-fn ln_one_minus_exp(x: f64) -> f64 {
-    if x > -std::f64::consts::LN_2 {
-        (-x.exp_m1()).ln()
-    } else {
-        (-x.exp()).ln_1p()
+/// Resolves optional user bounds against a support: NaN or reversed user
+/// bounds are errors, and the result is clamped to the support (so it may be
+/// empty, i.e. `lower > upper`, when the request misses the support).
+pub(crate) fn requested_bounds(
+    lb: Option<f64>,
+    ub: Option<f64>,
+    (lower, upper): (f64, f64),
+) -> Result<(f64, f64), IntegralError> {
+    let (l, u) = (lb.unwrap_or(f64::NEG_INFINITY), ub.unwrap_or(f64::INFINITY));
+    if l.is_nan() || u.is_nan() || l > u {
+        return Err(IntegralError::InvalidBounds(l, u));
     }
+    Ok((l.max(lower), u.min(upper)))
 }
 
 /// Implements `From<Inner>` for each `Variant(Inner)` of a wrapper enum.

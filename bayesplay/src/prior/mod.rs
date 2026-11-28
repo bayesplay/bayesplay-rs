@@ -70,7 +70,8 @@ use crate::common::LogFunction;
 use crate::common::Range;
 use crate::common::Validate;
 use crate::common::impl_from_variants;
-use crate::compute::model::{IntegralError, ln_integrate_kernel, requested_bounds};
+use crate::common::{IntegralError, requested_bounds};
+use rmath::integration::ln_integrate_kernel;
 
 pub use beta::BetaPrior;
 pub use beta_prime::BetaPrimePrior;
@@ -494,6 +495,7 @@ impl Prior {
             });
         }
         ln_integrate_kernel(self.ln_kernel()?, lb, ub, self.peak_hint(), None)
+            .map_err(IntegralError::from)
     }
 }
 

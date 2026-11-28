@@ -1,3 +1,4 @@
+use rmath::integration::truncated_ln_normalization;
 use serde::{Deserialize, Serialize};
 
 use super::Normalize;
@@ -6,7 +7,6 @@ use super::PriorError;
 use super::{is_valid_parameter, validate_range};
 use crate::common::Range;
 use crate::common::Validate;
-use crate::common::truncated_ln_normalization;
 ///
 /// A normal distribution prior with customizable parameters.
 ///

@@ -1,8 +1,9 @@
+use rmath::integration::truncated_ln_normalization;
 use rmath::lbeta;
 use serde::{Deserialize, Serialize};
 
 use super::{Normalize, PriorDensity, PriorError, validate_positive_range};
-use crate::common::{Range, Validate, truncated_ln_normalization};
+use crate::common::{Range, Validate};
 
 /// A symmetric beta-prime prior for a positive ratio.
 ///

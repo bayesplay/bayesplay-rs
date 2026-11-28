@@ -1,4 +1,4 @@
-use crate::common::truncated_ln_normalization;
+use rmath::integration::truncated_ln_normalization;
 
 use serde::Deserialize;
 use serde::Serialize;
