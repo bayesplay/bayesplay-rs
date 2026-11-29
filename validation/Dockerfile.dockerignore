@@ -1,0 +1,16 @@
+**
+!pyrightconfig.json
+!validation/
+!validation/Makefile
+!validation/python/
+!validation/python/*.py
+!validation/python/uv.lock
+!validation/python/pyproject.toml
+!validation/python/typings/
+!validation/python/typings/**
+!validation/r/
+!validation/r/**
+!validation/cpp/
+!validation/cpp/**
+validation/python/.venv/
+**/__pycache__/

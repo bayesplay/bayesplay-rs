@@ -1,0 +1,5 @@
+{
+    "extends": "validation/python/pyproject.toml",
+    "exclude": [".git", ".tmp", "target", "**/node_modules", "**/__pycache__", "**/.venv"],
+    "executionEnvironments": [{ "root": "validation/python" }]
+}

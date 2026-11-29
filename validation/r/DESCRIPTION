@@ -1,0 +1,9 @@
+Package: bayesplayValidation
+Type: Project
+Title: Generate BayesPlay Validation Fixtures
+Version: 0.1.0
+Imports:
+    BayesFactor (== 0.9.12-4.8),
+    bayesplay (== 0.9.4)
+Remotes:
+    github::bayesplay/bayesplay@bb97c2157f5b08f7af8052c7a64adf3d6fec0778
