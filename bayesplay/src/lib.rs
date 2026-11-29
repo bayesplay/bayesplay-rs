@@ -152,5 +152,5 @@ pub mod prelude {
     pub use crate::compute::model::Model;
     pub use crate::compute::model::Posterior;
     pub use crate::compute::model::Predictive;
-    pub use crate::compute::model::bayes_factors;
+    pub use crate::compute::model::bayesfactors;
 }

@@ -22,7 +22,7 @@ use crate::prior::*;
 /// Computes Bayes factors for several alternative priors against one null.
 /// The null marginal is integrated once. Noncentral likelihood evaluations
 /// at identical nodes are reused across alternatives within the batch.
-pub fn bayes_factors(
+pub fn bayesfactors(
     likelihood: Likelihood,
     alternatives: &[Prior],
     null: Prior,
@@ -775,7 +775,7 @@ mod tests {
                     .exp()
                 })
                 .collect();
-            let actual = bayes_factors(likelihood, &alternatives, null).unwrap();
+            let actual = bayesfactors(likelihood, &alternatives, null).unwrap();
             for (actual, expected) in actual.iter().zip(expected) {
                 assert_relative_eq!(*actual, expected, max_relative = 1e-12);
             }
