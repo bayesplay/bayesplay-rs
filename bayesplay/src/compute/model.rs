@@ -2,6 +2,8 @@
 //! This module provides types for combining priors and likelihoods into models,
 //! and computing posteriors, marginal likelihoods, and predictive distributions.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ops::Mul;
 
 use rmath::integration::ln_integrate_kernel;
@@ -16,6 +18,48 @@ use crate::common::{IntegralError, Integrate, requested_bounds};
 
 use crate::likelihood::*;
 use crate::prior::*;
+
+/// Computes Bayes factors for several alternative priors against one null.
+/// The null marginal is integrated once. Noncentral likelihood evaluations
+/// at identical nodes are reused across alternatives within the batch.
+pub fn bayes_factors(
+    likelihood: Likelihood,
+    alternatives: &[Prior],
+    null: Prior,
+) -> Result<Vec<f64>, IntegralError> {
+    let ln_null = (likelihood * null).ln_integrate(None, None)?;
+    let cache = RefCell::new(HashMap::new());
+    let evaluate = |x: f64| {
+        let mut cache = cache.borrow_mut();
+        let key = x.to_bits();
+        if let Some(&value) = cache.get(&key) {
+            return Ok(value);
+        }
+        let value = likelihood.ln_function(x)?;
+        // Bound memory use when the priors generate different quadrature nodes.
+        if cache.len() < 65_536 {
+            cache.insert(key, value);
+        }
+        Ok(value)
+    };
+    let cache_likelihood = alternatives.len() > 1
+        && matches!(
+            likelihood,
+            Likelihood::NoncentralD(_) | Likelihood::NoncentralD2(_) | Likelihood::NoncentralT(_)
+        );
+    alternatives
+        .iter()
+        .map(|&prior| {
+            let model = likelihood * prior;
+            let marginal = if cache_likelihood {
+                model.ln_integrate_with(None, None, evaluate)?
+            } else {
+                model.ln_integrate(None, None)?
+            };
+            Ok((marginal - ln_null).exp())
+        })
+        .collect()
+}
 
 /// A Bayesian model combining a prior distribution with a likelihood function.
 ///
@@ -153,12 +197,21 @@ impl Model {
     /// assert!((model.ln_integrate(None, None).unwrap() - expected).abs() < 1e-8);
     /// ```
     pub fn ln_integrate(&self, lb: Option<f64>, ub: Option<f64>) -> Result<f64, IntegralError> {
+        self.ln_integrate_with(lb, ub, |x| self.likelihood.ln_function(x))
+    }
+
+    fn ln_integrate_with(
+        &self,
+        lb: Option<f64>,
+        ub: Option<f64>,
+        evaluate: impl Fn(f64) -> Result<f64, LikelihoodError>,
+    ) -> Result<f64, IntegralError> {
         self.prior.validate()?;
         self.likelihood.validate()?;
         let (lb, ub) = requested_bounds(lb, ub, self.range_or_default())?;
         if let Prior::Point(point) = self.prior {
             return if (lb..=ub).contains(&point.point) {
-                Ok(self.likelihood.ln_function(point.point)?)
+                Ok(evaluate(point.point)?)
             } else {
                 Ok(f64::NEG_INFINITY)
             };
@@ -174,9 +227,8 @@ impl Model {
         ];
         let landmarks = prior_peak.map(|(centre, _)| centre);
         let ln_prior = self.prior.ln_kernel()?;
-        let likelihood = self.likelihood;
         ln_integrate_kernel(
-            |x| -> Result<f64, IntegralError> { Ok(ln_prior(x)? + likelihood.ln_function(x)?) },
+            |x| -> Result<f64, IntegralError> { Ok(ln_prior(x)? + evaluate(x)?) },
             lb,
             ub,
             windows.into_iter().flatten(),
@@ -694,6 +746,39 @@ mod tests {
         ] {
             let got = (likelihood * prior).integral().unwrap().value;
             assert_relative_eq!(got, prior.function(8.0).unwrap(), max_relative = 1e-5);
+        }
+    }
+
+    #[test]
+    fn batched_bayes_factors_match_independent_integrations() {
+        let null: Prior = PointPrior::new(0.0).unwrap().into();
+        let alternatives: Vec<Prior> = vec![
+            NormalPrior::new(0.0, 0.7, (None, None)).unwrap().into(),
+            CauchyPrior::new(0.0, 0.7, (Some(0.0), None))
+                .unwrap()
+                .into(),
+            StudentTPrior::new(0.0, 0.7, 4.0, (None, None))
+                .unwrap()
+                .into(),
+        ];
+        let likelihoods = [
+            Likelihood::from(NoncentralDLikelihood::new(0.48, 40.0).unwrap()),
+            Likelihood::from(NormalLikelihood::new(0.48, 1.0 / 40.0_f64.sqrt()).unwrap()),
+        ];
+
+        for likelihood in likelihoods {
+            let expected: Vec<_> = alternatives
+                .iter()
+                .map(|&prior| {
+                    ((likelihood * prior).ln_integrate(None, None).unwrap()
+                        - (likelihood * null).ln_integrate(None, None).unwrap())
+                    .exp()
+                })
+                .collect();
+            let actual = bayes_factors(likelihood, &alternatives, null).unwrap();
+            for (actual, expected) in actual.iter().zip(expected) {
+                assert_relative_eq!(*actual, expected, max_relative = 1e-12);
+            }
         }
     }
 
