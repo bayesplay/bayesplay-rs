@@ -1,0 +1,26 @@
+[package]
+name = "robustness"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-or-later"
+description = "Robustness regions: Bayes factors over a range of alternative priors"
+
+[dependencies]
+bayesplay = { path = "../bayesplay" }
+serde = { version = "1.0.219", features = ["derive"] }
+thiserror = "2.0.12"
+rayon = { version = "1.10", optional = true }
+
+[features]
+# Spread the priors of a sweep or a grid over the machine's cores. Off by
+# default: WebAssembly in a browser runs on one thread, where this gains nothing.
+parallel = ["dep:rayon"]
+
+[dev-dependencies]
+approx = "0.5.1"
+criterion = { version = "0.5", default-features = false }
+serde_json = "1.0.140"
+
+[[bench]]
+name = "robustness"
+harness = false

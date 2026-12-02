@@ -27,41 +27,68 @@ pub fn bayesfactors(
     alternatives: &[Option<Prior>],
     null: Prior,
 ) -> Result<Vec<Option<f64>>, IntegralError> {
-    let ln_null = (likelihood * null).ln_integrate(None, None)?;
-    let cache = RefCell::new(HashMap::new());
-    let evaluate = |x: f64| {
-        let mut cache = cache.borrow_mut();
-        let key = x.to_bits();
-        if let Some(&value) = cache.get(&key) {
-            return Ok(value);
-        }
-        let value = likelihood.ln_function(x)?;
-        // Bound memory use when the priors generate different quadrature nodes.
-        if cache.len() < 65_536 {
-            cache.insert(key, value);
-        }
-        Ok(value)
-    };
-    let cache_likelihood = alternatives.len() > 1
-        && matches!(
+    let batch = BayesFactorBatch::new(likelihood, null)?;
+    Ok(batch
+        .marginals(alternatives)
+        .map(|alternative| Some((alternative?.log_value - batch.null.log_value).exp()))
+        .collect())
+}
+
+/// A likelihood and the null marginal shared by a batch of comparisons.
+pub struct BayesFactorBatch {
+    likelihood: Likelihood,
+    null: Auc,
+}
+
+impl BayesFactorBatch {
+    pub fn new(likelihood: Likelihood, null: Prior) -> Result<Self, IntegralError> {
+        Ok(Self {
             likelihood,
-            Likelihood::NoncentralD(_) | Likelihood::NoncentralD2(_) | Likelihood::NoncentralT(_)
-        );
-    Ok(alternatives
-        .iter()
-        .map(|&prior| {
-            if prior.is_none() {
-                return None;
-            }
-            let model = likelihood * prior.unwrap();
-            let marginal = if cache_likelihood {
-                model.ln_integrate_with(None, None, evaluate).ok()?
-            } else {
-                model.ln_integrate(None, None).ok()?
-            };
-            Some((marginal - ln_null).exp())
+            null: (likelihood * null).integral()?,
         })
-        .collect::<_>())
+    }
+
+    pub fn null_marginal(&self) -> Auc {
+        self.null
+    }
+
+    /// Evaluates alternatives in order, with a gap for each missing or invalid
+    /// prior. Each run reuses noncentral likelihood evaluations at repeated nodes.
+    pub fn marginals<'a>(
+        &self,
+        alternatives: &'a [Option<Prior>],
+    ) -> impl Iterator<Item = Option<Auc>> + 'a {
+        let likelihood = self.likelihood;
+        let cache_likelihood = alternatives.len() > 1
+            && matches!(
+                likelihood,
+                Likelihood::NoncentralD(_)
+                    | Likelihood::NoncentralD2(_)
+                    | Likelihood::NoncentralT(_)
+            );
+        let cache = RefCell::new(HashMap::new());
+        let evaluate = move |x: f64| {
+            let mut cache = cache.borrow_mut();
+            let key = x.to_bits();
+            if let Some(&value) = cache.get(&key) {
+                return Ok(value);
+            }
+            let value = likelihood.ln_function(x)?;
+            if cache.len() < 65_536 {
+                cache.insert(key, value);
+            }
+            Ok(value)
+        };
+
+        alternatives.iter().map(move |&prior| {
+            let model = likelihood * prior?;
+            if cache_likelihood {
+                model.integral_with(&evaluate).ok()
+            } else {
+                model.integral().ok()
+            }
+        })
+    }
 }
 
 /// A Bayesian model combining a prior distribution with a likelihood function.
@@ -201,6 +228,19 @@ impl Model {
     /// ```
     pub fn ln_integrate(&self, lb: Option<f64>, ub: Option<f64>) -> Result<f64, IntegralError> {
         self.ln_integrate_with(lb, ub, |x| self.likelihood.ln_function(x))
+    }
+
+    /// Computes the marginal using a caller-supplied log-likelihood evaluator.
+    ///
+    /// The evaluator must return the natural log of the model's likelihood at
+    /// the supplied parameter, with negative infinity representing zero density.
+    /// It may be called repeatedly at the same parameter. The model still
+    /// validates both distributions and determines the integration bounds.
+    fn integral_with(
+        &self,
+        evaluate: impl Fn(f64) -> Result<f64, LikelihoodError>,
+    ) -> Result<Auc, IntegralError> {
+        Ok(Auc::from_ln(self.ln_integrate_with(None, None, evaluate)?))
     }
 
     fn ln_integrate_with(
@@ -523,6 +563,28 @@ mod tests {
             IntegralError::from(error),
             IntegralError::DegeneratePosterior(_)
         ));
+    }
+
+    #[test]
+    fn supplied_log_likelihood_matches_scalar_integration() {
+        let likelihood = Likelihood::from(NormalLikelihood::new(0.5, 0.2).unwrap());
+        let evaluate = |x| likelihood.ln_function(x);
+        for prior in [
+            Prior::from(NormalPrior::new(0.0, 1.0, (Some(-1.0), Some(2.0))).unwrap()),
+            Prior::from(PointPrior::new(0.25).unwrap()),
+        ] {
+            let model = likelihood * prior;
+            let supplied = model.integral_with(evaluate).unwrap();
+            let scalar = model.integral().unwrap();
+            assert_eq!(supplied.log_value.to_bits(), scalar.log_value.to_bits());
+            let bounded = model
+                .ln_integrate_with(Some(0.0), Some(1.0), evaluate)
+                .unwrap();
+            assert_eq!(
+                bounded.exp().to_bits(),
+                model.integrate(Some(0.0), Some(1.0)).unwrap().to_bits()
+            );
+        }
     }
 
     #[test]

@@ -1,4 +1,9 @@
+mod robustness_api;
+
+pub use robustness_api::*;
+
 use bayesplay::prelude::*;
+use robustness::RobustnessError;
 use serde::{Deserialize, Serialize};
 use std::ops::Index;
 use thiserror::Error;
@@ -123,6 +128,12 @@ pub enum InterfaceError {
     Prior(#[from] PriorError),
     #[error(transparent)]
     Likelihood(#[from] LikelihoodError),
+    #[error("{0:?} is not a parameter of a prior")]
+    NotAPriorParameter(ParameterName),
+    #[error("one or two parameters can be varied, not {0}")]
+    VaryCount(usize),
+    #[error(transparent)]
+    Robustness(#[from] RobustnessError),
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize, Clone)]
