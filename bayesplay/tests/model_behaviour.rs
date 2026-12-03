@@ -622,3 +622,114 @@ mod type_of_tests {
         assert!(!prior.is_point());
     }
 }
+
+mod predictive_regions {
+    use approx::assert_relative_eq;
+    use bayesplay::prelude::*;
+
+    fn point(effect: f64) -> Prior {
+        PointPrior::new(effect).unwrap().into()
+    }
+
+    #[test]
+    fn normal_point_density_and_region_masses() {
+        for observed in [-8.0, 0.5] {
+            let design = Likelihood::from(NormalLikelihood::new(observed, 0.2).unwrap());
+            let pred = (design * point(0.5)).predictive();
+            assert_relative_eq!(pred.function(0.5).unwrap(), 1.994711402, epsilon = 1e-8);
+            assert_eq!(pred.probability_between(Some(0.5), None).unwrap(), 0.5);
+            assert_eq!(pred.probability_between(None, None).unwrap(), 1.0);
+            assert_eq!(pred.probability_between(Some(0.5), Some(0.5)).unwrap(), 0.0);
+            // Interval from 9 to 10 standard errors into the upper tail.
+            let small = pred.probability_between(Some(2.3), Some(2.5)).unwrap();
+            assert_relative_eq!(small, 1.1285122074236e-19, max_relative = 1e-11);
+        }
+    }
+
+    #[test]
+    fn continuous_prior_and_truncation_are_averaged() {
+        let design = Likelihood::from(NormalLikelihood::new(99.0, 1.0).unwrap());
+        // If theta and the error are independent standard normals, then
+        // P(theta + error >= 0 | theta >= 0) = 3/4 by rotational symmetry.
+        let prior = Prior::from(NormalPrior::new(0.0, 1.0, (Some(0.0), None)).unwrap());
+        let pred = (design * prior).predictive();
+        assert_relative_eq!(
+            pred.probability_between(Some(0.0), None).unwrap(),
+            0.75,
+            epsilon = 1e-9
+        );
+    }
+
+    #[test]
+    fn effect_size_intervals_agree_with_the_point_predictive() {
+        let designs: [Likelihood; 2] = [
+            NoncentralDLikelihood::new(0.0, 25.0).unwrap().into(),
+            NoncentralD2Likelihood::new(0.0, 12.0, 35.0).unwrap().into(),
+        ];
+        for design in designs {
+            let pred = (design * point(0.35)).predictive();
+            let expected = rmath::integrate(|d| pred.function(d).unwrap(), -0.2, 0.6)
+                .unwrap()
+                .value;
+            let mass = pred.probability_between(Some(-0.2), Some(0.6)).unwrap();
+            assert_relative_eq!(mass, expected, epsilon = 1e-9);
+        }
+    }
+
+    #[test]
+    fn binomial_intervals_include_attainable_endpoints() {
+        let design = Likelihood::from(BinomialLikelihood::new(0.0, 30.0).unwrap());
+        let pred = (design * point(0.7)).predictive();
+        let mass = |lo, hi| pred.probability_between(lo, hi).unwrap();
+        // Independent enumeration of C(30,k) * 7^k * 3^(30-k) / 10^30.
+        assert_relative_eq!(mass(Some(21.0), None), 0.588808685240722, epsilon = 1e-12);
+        assert_relative_eq!(
+            mass(Some(20.2), Some(21.8)),
+            0.15729077895777896,
+            epsilon = 1e-12
+        );
+        assert_eq!(mass(Some(21.2), Some(21.8)), 0.0);
+        assert_eq!(mass(None, Some(-1.0)), 0.0);
+        assert_eq!(mass(Some(-1.0), Some(40.0)), 1.0);
+        // Beta(1, 1) gives equal predictive mass to all 31 possible counts.
+        let prior = Prior::from(BetaPrior::new(1.0, 1.0, (None, None)).unwrap());
+        let pred = (design * prior).predictive();
+        assert_relative_eq!(
+            pred.probability_between(Some(10.0), Some(15.0)).unwrap(),
+            6.0 / 31.0,
+            epsilon = 1e-10
+        );
+    }
+
+    #[test]
+    fn invalid_regions_and_models_return_errors() {
+        let design = Likelihood::from(NormalLikelihood::new(0.0, 1.0).unwrap());
+        let pred = (design * point(0.0)).predictive();
+        for (lo, hi) in [
+            (Some(2.0), Some(1.0)),
+            (Some(f64::NAN), None),
+            (None, Some(f64::INFINITY)),
+        ] {
+            assert!(matches!(
+                pred.probability_between(lo, hi),
+                Err(IntegralError::InvalidBounds(..))
+            ));
+        }
+        let design = Likelihood::from(StudentTLikelihood::new(0.0, 1.0, 5.0).unwrap());
+        assert!(matches!(
+            (design * point(0.0))
+                .predictive()
+                .probability_between(None, None),
+            Err(IntegralError::UnsupportedPredictiveRegion(_))
+        ));
+        let design = Likelihood::from(BinomialLikelihood::new(0.0, 10.0).unwrap());
+        assert!(matches!(
+            (design * point(1.1))
+                .predictive()
+                .probability_between(None, None),
+            Err(IntegralError::Likelihood(
+                LikelihoodError::InvalidProbability(_)
+            ))
+        ));
+    }
+}

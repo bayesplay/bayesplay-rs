@@ -448,6 +448,164 @@ impl Function<&[f64], Vec<Option<f64>>, IntegralError> for Predictive {
     }
 }
 
+impl Predictive {
+    /// Probability that a future observation lies between the inclusive bounds.
+    /// Use `None` for an open-ended tail. Bounds are on the observation scale
+    /// (for example, observed Cohen's d or a number of successes).
+    ///
+    /// Supports normal, one- and two-group d, and binomial likelihoods.
+    /// A point prior holds the true effect fixed. A continuous prior averages
+    /// the conditional probability over its configured range.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for invalid models, unsupported likelihoods, nonfinite
+    /// or reversed supplied bounds, or a numerical integration failure.
+    ///
+    /// ```
+    /// use bayesplay::prelude::*;
+    ///
+    /// let coin: Likelihood = BinomialLikelihood::new(0.0, 30.0)?.into();
+    /// let effect: Prior = PointPrior::new(0.7)?.into();
+    /// let predictive = (coin * effect).predictive();
+    /// let exactly_21 = predictive.function(21.0)?;
+    /// let at_least_21 = predictive.probability_between(Some(21.0), None)?;
+    /// assert!(at_least_21 > exactly_21);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn probability_between(
+        &self,
+        lower: Option<f64>,
+        upper: Option<f64>,
+    ) -> Result<f64, IntegralError> {
+        use crate::common::Family;
+        let (mut lo, mut hi) = (
+            lower.unwrap_or(f64::NEG_INFINITY),
+            upper.unwrap_or(f64::INFINITY),
+        );
+        if lower.is_some_and(|x| !x.is_finite()) || upper.is_some_and(|x| !x.is_finite()) || lo > hi
+        {
+            return Err(IntegralError::InvalidBounds(lo, hi));
+        }
+
+        let Model {
+            mut likelihood,
+            prior,
+        } = self.0;
+        // The stored observation is a placeholder. Validate the design itself.
+        likelihood.update_observation(0.0);
+        let (prior_lo, prior_hi) = prior.range_or_default();
+        prior.validate()?;
+        match likelihood {
+            Likelihood::Binomial(l) => {
+                likelihood.validate()?;
+                for bound in [prior_lo, prior_hi] {
+                    if !(0.0..=1.0).contains(&bound) {
+                        return Err(LikelihoodError::InvalidProbability(bound).into());
+                    }
+                }
+                lo = lo.ceil().max(0.0);
+                hi = hi.floor().min(l.trials);
+                if lo > hi {
+                    return Ok(0.0);
+                }
+                if lo == 0.0 && hi == l.trials {
+                    return Ok(1.0);
+                }
+            }
+            Likelihood::Normal(_) | Likelihood::NoncentralD(_) | Likelihood::NoncentralD2(_) => {
+                likelihood.validate()?;
+                if lo == hi {
+                    return Ok(0.0);
+                }
+                if lower.is_none() && upper.is_none() {
+                    return Ok(1.0);
+                }
+            }
+            _ => {
+                return Err(IntegralError::UnsupportedPredictiveRegion(
+                    likelihood.family(),
+                ));
+            }
+        }
+
+        let conditional = |theta| -> Result<f64, IntegralError> {
+            let ln_mass =
+                conditional_ln_mass(likelihood, theta, lo, hi).map_err(LikelihoodError::from)?;
+            if ln_mass.is_nan() {
+                return Err(rmath::IntegrationError::NanValueEncountered.into());
+            }
+            Ok(ln_mass)
+        };
+        if let Prior::Point(point) = prior {
+            return Ok(conditional(point.point)?.exp().min(1.0));
+        }
+
+        // Put quadrature windows at both edges, where the conditional
+        // probability transitions, as well as at the prior's peak.
+        let edges = [lo, hi].into_iter().filter(|x| x.is_finite()).map(|x| {
+            let mut at_edge = likelihood;
+            at_edge.update_observation(x);
+            at_edge.peak_hint()
+        });
+        let ln_prior = prior.ln_kernel()?;
+        let ln_mass = ln_integrate_kernel(
+            |theta| -> Result<_, IntegralError> { Ok(ln_prior(theta)? + conditional(theta)?) },
+            prior_lo,
+            prior_hi,
+            edges.chain(prior.peak_hint()),
+            None,
+        )?;
+        Ok(ln_mass.exp().min(1.0))
+    }
+}
+
+fn conditional_ln_mass(likelihood: Likelihood, theta: f64, lo: f64, hi: f64) -> rmath::Result<f64> {
+    use rmath::integration::truncated_ln_normalization;
+    let (scale, df) = match likelihood {
+        Likelihood::Normal(l) => {
+            return truncated_ln_normalization(
+                lo,
+                hi,
+                |x, lower| rmath::pnorm(x, theta, l.se, lower, true),
+                |x| rmath::dnorm(x, theta, l.se, true),
+            );
+        }
+        Likelihood::Binomial(l) => {
+            if lo == hi {
+                return rmath::dbinom(lo, l.trials, theta, true);
+            }
+            let tail = |k, lower| rmath::pbinom(k, l.trials, theta, lower, true);
+            if lo == 0.0 {
+                return tail(hi, true);
+            }
+            if hi == l.trials {
+                return tail(lo - 1.0, false);
+            }
+            let left = tail(lo - 1.0, true)?;
+            let (big, small) = if left <= -std::f64::consts::LN_2 {
+                (tail(hi, true)?, left)
+            } else {
+                (tail(lo - 1.0, false)?, tail(hi, false)?)
+            };
+            if big == f64::NEG_INFINITY {
+                return Ok(big);
+            }
+            return Ok(big + (-(small - big).exp_m1()).ln());
+        }
+        Likelihood::NoncentralD(l) => (l.effective_n().sqrt(), l.to_noncentral_t().df),
+        Likelihood::NoncentralD2(l) => (l.effective_n().sqrt(), l.to_noncentral_t().df),
+        _ => unreachable!("only called for supported predictive regions"),
+    };
+    // Transform both bounds to the t scale before integrating.
+    truncated_ln_normalization(
+        lo * scale,
+        hi * scale,
+        |t, lower| rmath::pnt(t, df, theta * scale, lower, true),
+        |t| rmath::dnt(t, df, theta * scale, true),
+    )
+}
+
 impl Mul<Prior> for Likelihood {
     type Output = Model;
     /// Creates a model from a likelihood and a prior.

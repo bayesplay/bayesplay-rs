@@ -14,6 +14,23 @@ It is a Rust implementation of the approach taken by the [bayesplay](https://bay
 | [`rmath`](rmath)         | R-style distribution functions (`dnorm`, `pnorm`, `dt`, `pnt`, ...) and numerical integration                    |
 | [`interface`](interface) | JSON (serde) definitions of likelihoods and priors, for calling the library from other languages or a front end. |
 
+The [`robustness` crate](robustness) computes one-parameter sweeps, rectangular grids, and contiguous evidence regions.
+
+## Robustness requests
+
+Use [`interface::robustness`](interface/src/robustness_api.rs) with a likelihood, alternative prior, null prior, one or two `vary` entries, and an optional `cutoff`. Each variation names an alternative-prior parameter and supplies `lower`, `upper`, and optionally `steps`. A sweep defaults to 100 steps and includes the original parameter value. A grid defaults to 32 steps per axis, with cell `(i, j)` at `j * x.len() + i`. A failed cell has JSON `null` for both BF10 and support. Sweep region endpoints are the first and last tested coordinates in each run.
+
+Run `cargo bench -p robustness` to compare scalar integration, the core batch evaluator, and the serial robustness request, or `cargo bench -p robustness --features parallel` to include four-worker runs. The scalar baseline evaluates each alternative independently and reuses the null marginal. Benchmark names report the number of alternatives actually evaluated, including inserted originals.
+
+Before the batch evaluators were consolidated, a native Criterion `--quick 'noncentral_d x cauchy'` run on arm64 macOS with Rust 1.99.1 produced these indicative timings.
+
+| Workload | Scalar | Cached serial | Cached, four workers |
+|---|---:|---:|---:|
+| 102-value sweep | 128 ms | 2.44 ms | 2.50 ms |
+| 514-value sweep | 646 ms | 6.77 ms | 6.75 ms |
+| 1,089-cell grid | 1.44 s | 16.6 ms | 15.7 ms |
+| 4,225-cell grid | 5.31 s | 54.4 ms | 40.8 ms |
+
 ## Using it
 
 Add the library as a git dependency:

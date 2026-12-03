@@ -4,7 +4,7 @@ use approx::{AbsDiffEq, RelativeEq};
 use rmath::{IntegrationError, integration::LogIntegrationError};
 use thiserror::Error;
 
-use crate::likelihood::LikelihoodError;
+use crate::likelihood::{LikelihoodError, LikelihoodFamily};
 use crate::prior::PriorError;
 
 /// Trait for validating distribution parameters.
@@ -340,6 +340,9 @@ pub enum IntegralError {
     /// The requested integration bounds are NaN or reversed.
     #[error("Invalid integration bounds ({0}, {1})")]
     InvalidBounds(f64, f64),
+    /// Region probabilities are unavailable for this likelihood family.
+    #[error("Predictive region probabilities are unsupported for {0:?}")]
+    UnsupportedPredictiveRegion(LikelihoodFamily),
     /// The model has no (finite, positive) mass, so it cannot be normalized.
     #[error("Posterior requires a finite, positive normalizing constant, got {0}")]
     DegeneratePosterior(f64),
