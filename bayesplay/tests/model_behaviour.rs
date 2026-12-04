@@ -733,3 +733,117 @@ mod predictive_regions {
         ));
     }
 }
+
+mod predictive_comparisons {
+    use bayesplay::prelude::*;
+
+    fn point(x: f64) -> Prior {
+        PointPrior::new(x).unwrap().into()
+    }
+
+    #[test]
+    fn changing_the_truth_changes_the_region_probability_only() {
+        let normal: Likelihood = NormalLikelihood::new(-9.0, 0.2).unwrap().into();
+        assert!(
+            ((normal * point(0.5))
+                .predictive()
+                .log_predictive_ratio(&(normal * point(0.0)).predictive(), 0.5)
+                .unwrap()
+                - 3.125)
+                .abs()
+                < 1e-12
+        );
+        for (effect, expected) in [(0.5, 0.5), (0.0, 0.006209665325776)] {
+            let predictive = (normal * point(effect)).predictive();
+            assert!(
+                (predictive.probability_between(Some(0.5), None).unwrap() - expected).abs() < 1e-12
+            );
+        }
+    }
+
+    #[test]
+    fn underflowing_densities_still_give_finite_log_evidence() {
+        let normal: Likelihood = NormalLikelihood::new(0.0, 1.0).unwrap().into();
+        // At x=50 both densities round to zero. The analytic log ratio is x - 1/2.
+        assert_eq!(
+            (normal * point(1.0))
+                .predictive()
+                .log_predictive_ratio(&(normal * point(0.0)).predictive(), 50.0)
+                .unwrap(),
+            49.5
+        );
+    }
+
+    #[test]
+    fn impossible_counts_and_invalid_evaluations() {
+        let coin: Likelihood = BinomialLikelihood::new(0.0, 10.0).unwrap().into();
+        let evidence = |count| {
+            (coin * point(1.0))
+                .predictive()
+                .log_predictive_ratio(&(coin * point(0.0)).predictive(), count)
+        };
+        assert_eq!(evidence(10.0).unwrap(), f64::INFINITY);
+        assert_eq!(evidence(0.0).unwrap(), f64::NEG_INFINITY);
+        assert!(matches!(
+            evidence(4.0),
+            Err(IntegralError::UndefinedPredictiveRatio(4.0))
+        ));
+        assert!(matches!(evidence(10.5), Err(IntegralError::Likelihood(_))));
+    }
+
+    #[test]
+    fn continuous_and_truncated_analysis_priors_match_core_predictions() {
+        let design = Likelihood::from(NoncentralDLikelihood::new(0.0, 25.0).unwrap());
+        let alt = Prior::from(NormalPrior::new(0.7, 0.012, (Some(0.68), Some(0.72))).unwrap());
+        let nul = Prior::from(NormalPrior::new(0.0, 0.4, (None, None)).unwrap());
+        for x in [-0.2, 0.0, 0.7] {
+            let marginal = |prior: Prior| (design * prior).predictive().function(x).unwrap();
+            let expected = (marginal(alt) / marginal(nul)).ln();
+            assert!(
+                ((design * alt)
+                    .predictive()
+                    .log_predictive_ratio(&(design * nul).predictive(), x)
+                    .unwrap()
+                    - expected)
+                    .abs()
+                    < 1e-10
+            );
+        }
+    }
+
+    #[test]
+    fn outcome_partitions_cover_the_observation_space() {
+        let designs: [Likelihood; 3] = [
+            NormalLikelihood::new(0.0, 0.2).unwrap().into(),
+            NoncentralDLikelihood::new(0.0, 25.0).unwrap().into(),
+            NoncentralD2Likelihood::new(0.0, 15.0, 30.0).unwrap().into(),
+        ];
+        for likelihood in designs {
+            let predictive = (likelihood * point(0.3)).predictive();
+            let mass = |lo, hi| predictive.probability_between(lo, hi).unwrap();
+            let parts = [
+                mass(None, Some(-0.1)),
+                mass(Some(-0.1), Some(0.4)),
+                mass(Some(0.4), None),
+            ];
+            assert!(parts.iter().all(|p| *p >= 0.0));
+            assert!((parts.iter().sum::<f64>() - 1.0).abs() < 1e-9);
+            let integrated =
+                rmath::integrate(|x| predictive.function(x).unwrap(), -0.1, 0.4).unwrap();
+            assert!((parts[1] - integrated.value).abs() < 1e-9);
+        }
+
+        let coin: Likelihood = BinomialLikelihood::new(0.0, 4.0).unwrap().into();
+        let predictive = (coin * point(0.5)).predictive();
+        // Counts 0..=1, 2, and 3..=4 have weights (1+4), 6, and (4+1) out of 16.
+        for (lo, hi, expected) in [
+            (None, Some(1.0), 5.0),
+            (Some(2.0), Some(2.0), 6.0),
+            (Some(3.0), None, 5.0),
+        ] {
+            assert!(
+                (predictive.probability_between(lo, hi).unwrap() - expected / 16.0).abs() < 1e-12
+            );
+        }
+    }
+}

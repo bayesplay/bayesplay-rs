@@ -340,6 +340,9 @@ pub enum IntegralError {
     /// The requested integration bounds are NaN or reversed.
     #[error("Invalid integration bounds ({0}, {1})")]
     InvalidBounds(f64, f64),
+    /// The predictive ratio is undefined at this observation.
+    #[error("Undefined predictive ratio at observation {0}")]
+    UndefinedPredictiveRatio(f64),
     /// Region probabilities are unavailable for this likelihood family.
     #[error("Predictive region probabilities are unsupported for {0:?}")]
     UnsupportedPredictiveRegion(LikelihoodFamily),

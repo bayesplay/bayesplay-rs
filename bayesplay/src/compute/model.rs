@@ -427,8 +427,8 @@ impl Function<&[f64], Vec<Option<f64>>, IntegralError> for Posterior {
     }
 }
 
-impl Function<f64, f64, IntegralError> for Predictive {
-    fn function(&self, x: f64) -> Result<f64, IntegralError> {
+impl LogFunction<IntegralError> for Predictive {
+    fn ln_function(&self, x: f64) -> Result<f64, IntegralError> {
         let mut likelihood = self.0.likelihood;
         likelihood.update_observation(x);
         // Effect-size likelihoods are t densities in t = d * sqrt(n); the
@@ -438,7 +438,7 @@ impl Function<f64, f64, IntegralError> for Predictive {
             Likelihood::NoncentralD2(l) => l.effective_n().sqrt(),
             _ => 1.0,
         };
-        Ok(((self.0.prior * likelihood).ln_integrate(None, None)? + jacobian.ln()).exp())
+        Ok((self.0.prior * likelihood).ln_integrate(None, None)? + jacobian.ln())
     }
 }
 
@@ -449,6 +449,30 @@ impl Function<&[f64], Vec<Option<f64>>, IntegralError> for Predictive {
 }
 
 impl Predictive {
+    /// Natural log of the ratio of two predictive densities (or count masses)
+    /// at the same observation, with `self` in the numerator. A single zero
+    /// gives signed infinity. Two zeros give an undefined-ratio error.
+    ///
+    /// ```
+    /// use bayesplay::prelude::*;
+    ///
+    /// let design: Likelihood = NormalLikelihood::new(0.0, 1.0)?.into();
+    /// let h1 = (design * Prior::from(PointPrior::new(1.0)?)).predictive();
+    /// let h0 = (design * Prior::from(PointPrior::new(0.0)?)).predictive();
+    /// assert_eq!(h1.log_predictive_ratio(&h0, 50.0)?, 49.5);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn log_predictive_ratio(&self, denominator: &Self, x: f64) -> Result<f64, IntegralError> {
+        if !x.is_finite() {
+            return Err(IntegralError::UndefinedPredictiveRatio(x));
+        }
+        let ratio = self.ln_function(x)? - denominator.ln_function(x)?;
+        if ratio.is_nan() {
+            return Err(IntegralError::UndefinedPredictiveRatio(x));
+        }
+        Ok(ratio)
+    }
+
     /// Probability that a future observation lies between the inclusive bounds.
     /// Use `None` for an open-ended tail. Bounds are on the observation scale
     /// (for example, observed Cohen's d or a number of successes).
