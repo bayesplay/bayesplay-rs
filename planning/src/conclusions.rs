@@ -1,6 +1,6 @@
 //! Bayes-factor decision regions on the observation scale.
 
-use roots::{SimpleConvergency, find_root_brent};
+use roots::{Convergency, find_root_brent};
 
 use crate::Support;
 
@@ -153,6 +153,24 @@ impl Conclusions {
     }
 }
 
+// Brent can exhaust its iterations when the bracket ends are adjacent
+// floats. Detect that on the observation axis independently of the score.
+struct CrossingTolerance(f64);
+
+impl Convergency<f64> for CrossingTolerance {
+    fn is_root_found(&mut self, residual: f64) -> bool {
+        residual == 0.0 || residual.abs() < self.0
+    }
+
+    fn is_converged(&mut self, a: f64, b: f64) -> bool {
+        (a - b).abs() < self.0 || a.min(b).next_up() >= a.max(b)
+    }
+
+    fn is_iteration_limit_reached(&mut self, iterations: usize) -> bool {
+        iterations >= 128
+    }
+}
+
 fn crossing(
     value: &mut impl FnMut(f64) -> Option<f64>,
     mut left: (f64, f64),
@@ -184,10 +202,7 @@ fn crossing(
             f64::NAN
         }
     };
-    let mut tolerance = SimpleConvergency {
-        eps: 1e-14_f64.min((right.0 - left.0) * 1e-12),
-        max_iter: 128,
-    };
+    let mut tolerance = CrossingTolerance(1e-14_f64.min((right.0 - left.0) * 1e-12));
     let x = find_root_brent(left.0, right.0, &mut residual, &mut tolerance).ok()?;
     (!failed && (value(x)? - target).abs() <= 1e-7).then_some(x)
 }
