@@ -452,6 +452,7 @@ dependencies = [
  "bayesplay",
  "fastrand",
  "getrandom",
+ "rayon",
  "rmath",
  "roots",
  "serde",

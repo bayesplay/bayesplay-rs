@@ -1,17 +1,14 @@
 use super::*;
+use planning::{RunningStats, one_sample_d, two_sample_d};
 
 // Draw each participant from N(effect, 1) and accumulate the sample mean
 // and within-group sum of squares. The planner never sees these raw draws.
-fn simulate_group(rng: &mut planning::Rng, n: usize, effect: f64) -> (f64, f64) {
-    let mut mean = 0.0;
-    let mut squares = 0.0;
-    for i in 1..=n {
-        let x = effect + rng.normal();
-        let delta = x - mean;
-        mean += delta / i as f64;
-        squares += delta * (x - mean);
+fn simulate_group(rng: &mut planning::Rng, n: usize, effect: f64) -> RunningStats {
+    let mut stats = RunningStats::default();
+    for _ in 0..n {
+        stats.push(effect + rng.normal());
     }
-    (mean, squares)
+    stats
 }
 
 #[test]
@@ -47,17 +44,13 @@ fn simulate_observation(design: Likelihood, effect: f64, rng: &mut planning::Rng
         Likelihood::Normal(l) => {
             let n = l.se.recip().powi(2).round() as usize;
             assert_eq!(l.se, 1.0 / (n as f64).sqrt());
-            simulate_group(rng, n, effect).0
+            simulate_group(rng, n, effect).mean()
         }
-        Likelihood::NoncentralD(d) => {
-            let (mean, squares) = simulate_group(rng, d.n as usize, effect);
-            mean / (squares / (d.n - 1.0)).sqrt()
-        }
+        Likelihood::NoncentralD(d) => one_sample_d(&simulate_group(rng, d.n as usize, effect)),
         Likelihood::NoncentralD2(d) => {
-            let (first, ss1) = simulate_group(rng, d.n1 as usize, effect);
-            let (second, ss2) = simulate_group(rng, d.n2 as usize, 0.0);
-            let pooled_sd = ((ss1 + ss2) / (d.n1 + d.n2 - 2.0)).sqrt();
-            (first - second) / pooled_sd
+            let first = simulate_group(rng, d.n1 as usize, effect);
+            let second = simulate_group(rng, d.n2 as usize, 0.0);
+            two_sample_d(&first, &second)
         }
         _ => unreachable!(),
     }
