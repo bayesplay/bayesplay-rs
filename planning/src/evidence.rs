@@ -4,6 +4,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::PlanningError;
 
+pub(crate) fn validate_cutoff(cutoff: f64) -> Result<(), PlanningError> {
+    if !cutoff.is_finite() || cutoff < 1.0 {
+        return Err(PlanningError::InvalidCutoff(cutoff));
+    }
+    Ok(())
+}
+
 /// Which hypothesis a Bayes factor is evidence for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Support {
@@ -36,9 +43,7 @@ impl Support {
 
     /// Classify BF10, reporting an invalid planning cutoff to the caller.
     pub fn try_of(bf10: f64, cutoff: f64) -> Result<Self, PlanningError> {
-        if !cutoff.is_finite() || cutoff < 1.0 {
-            return Err(PlanningError::InvalidCutoff(cutoff));
-        }
+        validate_cutoff(cutoff)?;
         if bf10 < 0.0 {
             return Ok(Self::Inconclusive);
         }

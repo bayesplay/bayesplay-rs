@@ -9,6 +9,7 @@ description = "Sample size planning for Bayes factors"
 bayesplay = { path = "../bayesplay" }
 fastrand = { version = "2", default-features = false }
 rmath = { path = "../rmath" }
+roots = "0.0.8"
 serde = { version = "1.0.219", features = ["derive"] }
 thiserror = "2.0.12"
 

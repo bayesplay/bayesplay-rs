@@ -444,8 +444,10 @@ impl Prior {
 
     /// The location and scale of the prior's peak, as `(centre, width)`, for
     /// families whose peak can be narrow relative to their support. Used to
-    /// place integration windows.
-    pub(crate) fn peak_hint(&self) -> Option<(f64, f64)> {
+    /// place numerical windows. The hint describes the underlying family; use
+    /// the prior's configured range to account for truncation. Point and
+    /// uniform priors have no peak-width hint.
+    pub fn peak_hint(&self) -> Option<(f64, f64)> {
         match self {
             Prior::Normal(p) => Some((p.mean, p.sd)),
             Prior::Cauchy(p) => Some((p.location, p.scale)),

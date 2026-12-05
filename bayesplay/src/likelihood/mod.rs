@@ -291,7 +291,7 @@ impl Likelihood {
     /// Where the likelihood (as a function of the parameter) peaks, and the
     /// width of that peak, as `(centre, width)`. Used to place integration
     /// windows so a narrow peak cannot be missed.
-    pub(crate) fn peak_hint(&self) -> (f64, f64) {
+    pub fn peak_hint(&self) -> (f64, f64) {
         match self {
             Likelihood::Normal(l) => (l.mean, l.se),
             Likelihood::StudentT(l) => (l.mean, l.sd),
