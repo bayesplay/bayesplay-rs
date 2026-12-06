@@ -9,6 +9,8 @@ use thiserror::Error;
 pub enum PlanningError {
     #[error("a planned study needs at least one design")]
     NoDesigns,
+    #[error("a sequential batch needs at least one study")]
+    NoStudies,
     #[error("invalid {which} prior: {reason}")]
     InvalidPrior { which: &'static str, reason: String },
     #[error("invalid effect {0}")]
