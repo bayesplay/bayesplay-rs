@@ -1,4 +1,5 @@
 use super::{IntegrationError, Quadrature, ToleranceMode};
+use crate::optimization::golden_section_max;
 
 /// A failure while evaluating or integrating a log kernel.
 #[derive(Debug, thiserror::Error)]
@@ -15,10 +16,6 @@ pub enum LogIntegrationError<E> {
 /// window. Nothing is truncated (the tails are integrated separately); this
 /// only decides where the quadrature concentrates its effort.
 const PEAK_WINDOW_WIDTHS: f64 = 8.0;
-
-/// Maximum iterations of golden-section search used to locate the kernel's
-/// mode; each shrinks the bracket by a factor of 0.618.
-const MODE_SEARCH_ITERATIONS: usize = 100;
 
 /// A semi-infinite piece is integrated over `ln|x|` when its finite end is
 /// more than this many kernel scales from zero.
@@ -143,7 +140,8 @@ pub fn ln_integrate_kernel<E>(
         } else {
             0.0
         };
-        let mode = golden_section_max(&eval, a, b, tolerance)?;
+        let mode =
+            golden_section_max(eval, a, b, tolerance)?.ok_or(IntegrationError::OtherError)?;
         if mode.1 > best.1 {
             best = mode;
         }
@@ -398,41 +396,6 @@ fn ln_add_exp(a: f64, b: f64) -> f64 {
     } else {
         high + (low - high).exp().ln_1p()
     }
-}
-
-/// Maximizes `f` over `[a, b]` by golden-section search until the bracket is
-/// narrower than `tolerance`, returning `(argmax, max)`. Exact for unimodal `f`
-/// (e.g. a log-concave kernel); for other kernels it finds a local maximum,
-/// which is all the scaling needs.
-fn golden_section_max<E>(
-    f: &impl Fn(f64) -> Result<f64, E>,
-    mut a: f64,
-    mut b: f64,
-    tolerance: f64,
-) -> Result<(f64, f64), E> {
-    const INV_PHI: f64 = 0.618_033_988_749_894_9;
-    let mut c = b - INV_PHI * (b - a);
-    let mut d = a + INV_PHI * (b - a);
-    let (mut fc, mut fd) = (f(c)?, f(d)?);
-    for _ in 0..MODE_SEARCH_ITERATIONS {
-        if (b - a).abs() <= tolerance.max(f64::EPSILON * (a.abs() + b.abs())) {
-            break;
-        }
-        if fc >= fd {
-            b = d;
-            d = c;
-            fd = fc;
-            c = b - INV_PHI * (b - a);
-            fc = f(c)?;
-        } else {
-            a = c;
-            c = d;
-            fc = fd;
-            d = a + INV_PHI * (b - a);
-            fd = f(d)?;
-        }
-    }
-    Ok(if fc >= fd { (c, fc) } else { (d, fd) })
 }
 
 /// Estimates the width of the kernel's peak at `mode` from the curvature of

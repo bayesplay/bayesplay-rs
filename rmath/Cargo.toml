@@ -10,6 +10,7 @@ statrs = "0.16.0"
 libm = "0.2.11"
 thiserror = "2.0.12"
 serde = { version = "1.0.197", features = ["derive"], optional = true }
+argmin = { version = "0.11.0", default-features = false }
 
 [dev-dependencies]
 approx_eq = "0.1.8"

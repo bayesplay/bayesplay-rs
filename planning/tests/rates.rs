@@ -178,3 +178,53 @@ fn analytic_narrow_central_region_and_two_decisive_tails() {
 
 #[path = "rates/full_study_simulations.rs"]
 mod full_study_simulations;
+
+#[test]
+fn narrow_uniform_peak_matches_closed_form_rates() {
+    let se = 80_f64.sqrt().recip();
+    let centre = 0.3;
+    let mut study = study(vec![normal(se)]);
+    study.alt = UniformPrior::new(-0.1, 0.7).unwrap().into();
+    study.nul = UniformPrior::new(-15., 16.).unwrap().into();
+    study.effect = centre;
+    let bf = |x: f64| {
+        let marginal = |a: f64, b: f64| {
+            let lower = x >= a.midpoint(b);
+            let cdf = |z| rmath::pnorm(z, x, se, lower, false).unwrap();
+            (cdf(b) - cdf(a)).abs() / (b - a)
+        };
+        marginal(-0.1, 0.7) / marginal(-15., 16.)
+    };
+    for multiplier in [0.99999, 1.00001] {
+        study.cutoff = multiplier * bf(centre);
+        // Bisect each side independently using the closed-form marginal.
+        let edge = |mut inside: f64, mut outside: f64, threshold: f64| {
+            assert!(bf(inside) > threshold && bf(outside) < threshold);
+            for _ in 0..60 {
+                let x = inside.midpoint(outside);
+                if bf(x) > threshold {
+                    inside = x;
+                } else {
+                    outside = x;
+                }
+            }
+            inside.midpoint(outside)
+        };
+        let prob = |x, lower| rmath::pnorm(x, centre, se, lower, false).unwrap();
+        let h0 = prob(edge(centre, -2., 1. / study.cutoff), true)
+            + prob(edge(centre, 2., 1. / study.cutoff), false);
+        let h1 = if multiplier < 1. {
+            prob(edge(centre, 0.4, study.cutoff), true)
+                - prob(edge(centre, 0.2, study.cutoff), true)
+        } else {
+            0.
+        };
+        let rates = planned_rates(&study).unwrap()[0].unwrap();
+        // Compare absolute probabilities to 1e-9, including the empty H1 region.
+        check(rates, h0, h1);
+        let regions = conclusions(&study).unwrap().pop().unwrap().unwrap();
+        for x in [0.2, centre, 0.4] {
+            assert_eq!(regions.at(x), planning::Support::of(bf(x), study.cutoff));
+        }
+    }
+}

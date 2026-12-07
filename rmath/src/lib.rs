@@ -6,6 +6,7 @@
 pub mod distributions;
 pub mod error;
 pub mod integration;
+pub mod optimization;
 mod special;
 
 pub use distributions::beta::{dbeta, lbeta, pbeta};

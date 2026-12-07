@@ -1,6 +1,6 @@
 //! Bayes-factor decision regions on the observation scale.
 
-use roots::{Convergency, find_root_brent};
+use rmath::optimization::brent_root;
 
 use crate::Support;
 
@@ -100,14 +100,25 @@ impl Conclusions {
 
         let mut peaks = Vec::new();
         for w in samples.windows(3) {
-            let [(a, fa), (b, fb), (c, fc)] = [w[0], w[1], w[2]];
-            let left = (fb - fa) / (b - a);
-            let right = (fc - fb) / (c - b);
-            if left.signum() != right.signum() && left != right {
-                let vertex = a.midpoint(b) - 0.5 * left * (c - a) / (right - left);
-                if a < vertex && vertex < c && vertex != b {
-                    peaks.push((vertex, value(vertex)?));
-                }
+            let [(a, fa), (_, fb), (c, fc)] = [w[0], w[1], w[2]];
+            // A coarse sample at a turning point can fall short of a threshold
+            // even when the true extremum crosses it twice between grid points.
+            let direction = if fb >= fa && fb >= fc && (fb > fa || fb > fc) && fb <= cutoff {
+                1.0
+            } else if fb <= fa && fb <= fc && (fb < fa || fb < fc) && fb >= -cutoff {
+                -1.0
+            } else {
+                continue;
+            };
+            let (x, height) = rmath::optimization::golden_section_max(
+                |x| value(x).map(|y| direction * y).ok_or(()),
+                a,
+                c,
+                0.0,
+            )
+            .ok()??;
+            if height > direction * fb {
+                peaks.push((x, direction * height));
             }
         }
         samples.extend(peaks);
@@ -149,25 +160,20 @@ impl Conclusions {
             let after = Support::of_log(value(edge.midpoint(next))?, cutoff);
             result.transition(edge, at, after);
         }
+        // A resolved interval must also agree with the grid and extremum
+        // samples inside it. Inclusive decisions at numerical roots are
+        // assigned by the crossing itself.
+        for (x, y) in samples {
+            if result
+                .boundaries
+                .binary_search_by(|edge| edge.total_cmp(&x))
+                .is_err()
+                && result.at(x) != Support::of_log(y, cutoff)
+            {
+                return None;
+            }
+        }
         Some(result)
-    }
-}
-
-// Brent can exhaust its iterations when the bracket ends are adjacent
-// floats. Detect that on the observation axis independently of the score.
-struct CrossingTolerance(f64);
-
-impl Convergency<f64> for CrossingTolerance {
-    fn is_root_found(&mut self, residual: f64) -> bool {
-        residual == 0.0 || residual.abs() < self.0
-    }
-
-    fn is_converged(&mut self, a: f64, b: f64) -> bool {
-        (a - b).abs() < self.0 || a.min(b).next_up() >= a.max(b)
-    }
-
-    fn is_iteration_limit_reached(&mut self, iterations: usize) -> bool {
-        iterations >= 128
     }
 }
 
@@ -194,17 +200,9 @@ fn crossing(
             right = (x, y);
         }
     }
-    let mut failed = false;
-    let mut residual = |x| match value(x) {
-        Some(y) if y.is_finite() => y - target,
-        _ => {
-            failed = true;
-            f64::NAN
-        }
-    };
-    let mut tolerance = CrossingTolerance(1e-14_f64.min((right.0 - left.0) * 1e-12));
-    let x = find_root_brent(left.0, right.0, &mut residual, &mut tolerance).ok()?;
-    (!failed && (value(x)? - target).abs() <= 1e-7).then_some(x)
+    let tolerance = 1e-14_f64.min((right.0 - left.0) * 1e-12);
+    let x = brent_root(|x| value(x).map(|y| y - target), left.0, right.0, tolerance)?;
+    ((value(x)? - target).abs() <= 1e-7).then_some(x)
 }
 
 #[cfg(test)]
@@ -246,6 +244,13 @@ mod tests {
         assert_eq!(touch.boundaries(), [0.0]);
         assert_eq!(touch.supports(), [Inconclusive, Inconclusive]);
         assert_eq!(touch.at(0.0), H1);
+    }
+
+    #[test]
+    fn inconsistent_interval_is_unresolved() {
+        // The grid misses this bump but the interval midpoint lands on it.
+        let bump = |x: f64| Some((1.0 - (x - 5.0).abs() / 0.01).max(0.0));
+        assert!(Conclusions::find(bump, &[0.0, 1.0, 10.0], 0.5).is_none());
     }
 
     #[test]
