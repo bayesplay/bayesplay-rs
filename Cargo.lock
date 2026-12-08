@@ -312,6 +312,7 @@ name = "interface"
 version = "0.1.0"
 dependencies = [
  "bayesplay",
+ "planning",
  "robustness",
  "serde",
  "serde_json",

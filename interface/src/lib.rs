@@ -1,3 +1,5 @@
+mod planning_api;
+pub use planning_api::*;
 mod robustness_api;
 
 pub use robustness_api::*;
@@ -134,6 +136,10 @@ pub enum InterfaceError {
     VaryCount(usize),
     #[error(transparent)]
     Robustness(#[from] RobustnessError),
+    #[error(transparent)]
+    Planning(#[from] planning::PlanningError),
+    #[error("invalid planning seed: {0}")]
+    PlanningSeed(#[from] std::num::ParseIntError),
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize, Clone)]
