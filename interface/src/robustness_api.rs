@@ -248,7 +248,8 @@ pub fn robustness(request: RobustnessInterface) -> Result<RobustnessOutput, Inte
     };
     match request.vary.as_slice() {
         [vary] => {
-            let sweep: robustness::Sweep = robustness::sweep(&comparison, &vary.range(DEFAULT_SWEEP_STEPS)?)?;
+            let sweep: robustness::Sweep =
+                robustness::sweep(&comparison, &vary.range(DEFAULT_SWEEP_STEPS)?)?;
             let summary = sweep.summary(cutoff);
             let original = sweep.original();
             let (x, bf10) = sweep.into_samples();

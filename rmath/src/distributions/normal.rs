@@ -57,12 +57,13 @@ fn ln_upper_tail(z: f64) -> f64 {
 
 pub fn dnorm(x: f64, mean: f64, sd: f64, log: bool) -> Result<f64> {
     validate_normal(mean, sd)?;
-    let dist = statrs::distribution::Normal::new(mean, sd).map_err(|_| Error::InvalidParameter {
-        distribution: Distribution::Normal,
-        parameter: "sd".into(),
-        value: sd,
-        requirement: "rejected by statrs".into(),
-    })?;
+    let dist =
+        statrs::distribution::Normal::new(mean, sd).map_err(|_| Error::InvalidParameter {
+            distribution: Distribution::Normal,
+            parameter: "sd".into(),
+            value: sd,
+            requirement: "rejected by statrs".into(),
+        })?;
 
     match log {
         true => Ok(dist.ln_pdf(x)),

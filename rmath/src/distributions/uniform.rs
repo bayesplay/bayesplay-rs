@@ -28,12 +28,13 @@ pub fn punif(x: f64, min: f64, max: f64, lower_tail: bool, log_p: bool) -> Resul
 
 pub fn dunif(x: f64, min: f64, max: f64, log: bool) -> Result<f64> {
     validate_uniform(min, max)?;
-    let dist = statrs::distribution::Uniform::new(min, max).map_err(|_| Error::InvalidParameter {
-        distribution: Distribution::Uniform,
-        parameter: "max".into(),
-        value: max,
-        requirement: "rejected by statrs".into(),
-    })?;
+    let dist =
+        statrs::distribution::Uniform::new(min, max).map_err(|_| Error::InvalidParameter {
+            distribution: Distribution::Uniform,
+            parameter: "max".into(),
+            value: max,
+            requirement: "rejected by statrs".into(),
+        })?;
 
     match log {
         true => Ok(dist.ln_pdf(x)),
