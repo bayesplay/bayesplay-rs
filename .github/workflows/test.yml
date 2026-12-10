@@ -39,4 +39,4 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Run tests
-        run: cargo test --workspace --verbose -- --skip full_study_simulations::
+        run: 'cargo test --workspace --verbose -- --skip full_study_simulations::'
