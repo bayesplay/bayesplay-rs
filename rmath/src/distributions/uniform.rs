@@ -1,7 +1,7 @@
 use crate::error::{Distribution, Error, Result, require, require_finite};
 use statrs::distribution::Continuous;
 
-fn uniform(min: f64, max: f64) -> Result<statrs::distribution::Uniform> {
+fn validate_uniform(min: f64, max: f64) -> Result<()> {
     require_finite(Distribution::Uniform, "min", min)?;
     require_finite(Distribution::Uniform, "max", max)?;
     require(
@@ -10,20 +10,14 @@ fn uniform(min: f64, max: f64) -> Result<statrs::distribution::Uniform> {
         "max",
         max,
         "must exceed min",
-    )?;
-    statrs::distribution::Uniform::new(min, max).map_err(|_| Error::InvalidParameter {
-        distribution: Distribution::Uniform,
-        parameter: "max".into(),
-        value: max,
-        requirement: "rejected by statrs".into(),
-    })
+    )
 }
 
 /// Uniform distribution function. Each tail is computed directly,
 /// `(x - min) / (max - min)` or `(max - x) / (max - min)`: the upper tail as
 /// `1 - cdf`, used here before, lost ~1e-5 relative near `max`.
 pub fn punif(x: f64, min: f64, max: f64, lower_tail: bool, log_p: bool) -> Result<f64> {
-    uniform(min, max)?;
+    validate_uniform(min, max)?;
     if x.is_nan() {
         return Ok(f64::NAN);
     }
@@ -33,7 +27,13 @@ pub fn punif(x: f64, min: f64, max: f64, lower_tail: bool, log_p: bool) -> Resul
 }
 
 pub fn dunif(x: f64, min: f64, max: f64, log: bool) -> Result<f64> {
-    let dist = uniform(min, max)?;
+    validate_uniform(min, max)?;
+    let dist = statrs::distribution::Uniform::new(min, max).map_err(|_| Error::InvalidParameter {
+        distribution: Distribution::Uniform,
+        parameter: "max".into(),
+        value: max,
+        requirement: "rejected by statrs".into(),
+    })?;
 
     match log {
         true => Ok(dist.ln_pdf(x)),

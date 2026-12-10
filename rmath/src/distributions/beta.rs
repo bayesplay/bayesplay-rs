@@ -1,4 +1,4 @@
-use crate::error::{Distribution, Error, Result, require_positive};
+use crate::error::{Distribution, Result, require, require_positive};
 use crate::special::{LN_2PI, STIRLING_MIN, ln_one_minus_exp, stirling_remainder};
 
 /// `ln B(a, b)`, the log of the beta function, accurate for large arguments
@@ -9,15 +9,9 @@ pub fn lbeta(a: f64, b: f64) -> Result<f64> {
     Ok(ln_beta_accurate(a, b))
 }
 
-fn beta(shape1: f64, shape2: f64) -> Result<statrs::distribution::Beta> {
+fn validate_beta_shapes(shape1: f64, shape2: f64) -> Result<()> {
     require_positive(Distribution::Beta, "shape1", shape1)?;
-    require_positive(Distribution::Beta, "shape2", shape2)?;
-    statrs::distribution::Beta::new(shape1, shape2).map_err(|_| Error::InvalidParameter {
-        distribution: Distribution::Beta,
-        parameter: "shape1, shape2".into(),
-        value: shape1,
-        requirement: "rejected by statrs".into(),
-    })
+    require_positive(Distribution::Beta, "shape2", shape2)
 }
 
 /// Beta distribution function. Accurate in both tails: probabilities below
@@ -28,8 +22,7 @@ fn beta(shape1: f64, shape2: f64) -> Result<statrs::distribution::Beta> {
 /// Beta(0.01, 2), where the truth is -1.01, and `-inf` for Beta(1e4, 1e4) at
 /// 0.3).
 pub fn pbeta(q: f64, shape1: f64, shape2: f64, lower_tail: bool, log_p: bool) -> Result<f64> {
-    require_positive(Distribution::Beta, "shape1", shape1)?;
-    require_positive(Distribution::Beta, "shape2", shape2)?;
+    validate_beta_shapes(shape1, shape2)?;
     if q.is_nan() {
         return Ok(f64::NAN);
     }
@@ -161,7 +154,14 @@ pub(crate) fn ln_beta_accurate(a: f64, b: f64) -> f64 {
 
 /// Beta density.
 pub fn dbeta(x: f64, shape1: f64, shape2: f64, log: bool) -> Result<f64> {
-    beta(shape1, shape2)?;
+    validate_beta_shapes(shape1, shape2)?;
+    require(
+        !(shape1.is_infinite() && shape2.is_infinite()),
+        Distribution::Beta,
+        "shape1, shape2",
+        shape1,
+        "rejected by statrs",
+    )?;
     let (a, b) = (shape1, shape2);
     let ln_density = if x.is_nan() {
         f64::NAN

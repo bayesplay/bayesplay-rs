@@ -1,20 +1,13 @@
-use crate::error::{Distribution, Error, Result, require_not_nan, require_positive};
-use statrs::distribution::Cauchy;
+use crate::error::{Distribution, Result, require_not_nan, require_positive};
 
-fn cauchy(location: f64, scale: f64) -> Result<Cauchy> {
+fn validate_cauchy(location: f64, scale: f64) -> Result<()> {
     require_not_nan(Distribution::Cauchy, "location", location)?;
-    require_positive(Distribution::Cauchy, "scale", scale)?;
-    Cauchy::new(location, scale).map_err(|_| Error::InvalidParameter {
-        distribution: Distribution::Cauchy,
-        parameter: "scale".into(),
-        value: scale,
-        requirement: "rejected by statrs".into(),
-    })
+    require_positive(Distribution::Cauchy, "scale", scale)
 }
 
 /// Cauchy density, `1 / (pi s (1 + z^2))` with `z = (x - location) / s`.
 pub fn dcauchy(x: f64, location: f64, scale: f64, log: bool) -> Result<f64> {
-    cauchy(location, scale)?;
+    validate_cauchy(location, scale)?;
     let z = (x - location) / scale;
     let ln_one_plus_z2 = if z.abs() > 1e100 {
         2.0 * z.abs().ln() + (z * z).recip().ln_1p()
@@ -30,7 +23,7 @@ pub fn dcauchy(x: f64, location: f64, scale: f64, log: bool) -> Result<f64> {
 }
 
 pub fn pcauchy(q: f64, location: f64, scale: f64, lower_tail: bool, log_p: bool) -> Result<f64> {
-    cauchy(location, scale)?;
+    validate_cauchy(location, scale)?;
     let x = q - location;
     // atan(scale / |x|) computes the small tail without subtracting from 1/2.
     let small_tail = scale.atan2(x.abs()) / core::f64::consts::PI;

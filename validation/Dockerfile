@@ -35,7 +35,7 @@ COPY validation/Makefile pyrightconfig.json ./
 COPY validation/python/*.py validation/python/
 COPY validation/python/typings validation/python/typings
 COPY validation/r validation/r
-RUN mkdir -p bayesplay/tests/data rmath/tests/data && make typecheck
+RUN mkdir -p bayesplay/tests/data rmath/tests/data planning/tests/data && make typecheck
 
 ENTRYPOINT ["make"]
 CMD ["fixtures"]

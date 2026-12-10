@@ -16,10 +16,8 @@
 //! * The constants `M_LN_SQRT_PI` and `M_SQRT_2D_PI` are from R's `Rmath.h`.
 
 use crate::distributions::normal::{dnorm, pnorm};
-use crate::error::{Distribution, Error, Result, require_positive};
+use crate::error::{Distribution, Result, require_positive};
 use crate::special::{ln_1p_minus, ln_gamma_half_ratio, ln_one_minus_exp, stirling_c};
-
-use statrs::distribution::StudentsT;
 
 use statrs::function::gamma::ln_gamma;
 
@@ -580,16 +578,6 @@ pub fn pnt(q: f64, df: f64, ncp: f64, lower_tail: bool, log_p: bool) -> Result<f
 /// for tails above e^-3 (0.05), 1.2e-11 at 0.013 and 1.4e-10 at e^-7.
 const PNT_SERIES_MIN: f64 = 0.05;
 
-fn students_t(df: f64) -> Result<StudentsT> {
-    require_positive(Distribution::StudentT, "df", df)?;
-    StudentsT::new(0.0, 1.0, df).map_err(|_| Error::InvalidParameter {
-        distribution: Distribution::StudentT,
-        parameter: "df".into(),
-        value: df,
-        requirement: "rejected by statrs".into(),
-    })
-}
-
 /// Density of Student's t,
 ///
 ///   ln f(x) = ln Gamma((df + 1) / 2) - ln Gamma(df / 2) - ln(df pi) / 2
@@ -602,7 +590,7 @@ fn students_t(df: f64) -> Result<StudentsT> {
 /// x = 1e10), was off by 1.6e-8 at df = 1e9 near the centre and 8e-10 at
 /// df = 1e6, and returned -inf at x = 1e200.
 pub fn dt(x: f64, df: f64, log_p: bool) -> Result<f64> {
-    students_t(df)?;
+    require_positive(Distribution::StudentT, "df", df)?;
     if df.is_infinite() {
         return dnorm(x, 0.0, 1.0, log_p);
     }
@@ -633,7 +621,7 @@ pub fn dt(x: f64, df: f64, log_p: bool) -> Result<f64> {
 /// returned 0 for tails just below 1, and was off by up to 9e-10 at
 /// df = 1e6.
 pub fn pt(q: f64, df: f64, lower_tail: bool, log_p: bool) -> Result<f64> {
-    students_t(df)?;
+    require_positive(Distribution::StudentT, "df", df)?;
     if q.is_nan() {
         return Ok(f64::NAN);
     }

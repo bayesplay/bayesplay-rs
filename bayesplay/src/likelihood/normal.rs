@@ -20,7 +20,6 @@ use serde::{Deserialize, Serialize};
 /// assert_eq!(likelihood.se, 1.0);
 /// ```
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, PartialOrd)]
-#[allow(dead_code)]
 pub struct NormalLikelihood {
     pub mean: f64,
     pub se: f64,

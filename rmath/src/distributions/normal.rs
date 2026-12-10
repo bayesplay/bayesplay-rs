@@ -1,15 +1,9 @@
 use crate::error::{Distribution, Error, Result, require_not_nan, require_positive};
 use statrs::distribution::Continuous;
 
-fn normal(mean: f64, sd: f64) -> Result<statrs::distribution::Normal> {
+fn validate_normal(mean: f64, sd: f64) -> Result<()> {
     require_not_nan(Distribution::Normal, "mean", mean)?;
-    require_positive(Distribution::Normal, "sd", sd)?;
-    statrs::distribution::Normal::new(mean, sd).map_err(|_| Error::InvalidParameter {
-        distribution: Distribution::Normal,
-        parameter: "sd".into(),
-        value: sd,
-        requirement: "rejected by statrs".into(),
-    })
+    require_positive(Distribution::Normal, "sd", sd)
 }
 
 /// Normal distribution function.
@@ -20,7 +14,7 @@ fn normal(mean: f64, sd: f64) -> Result<statrs::distribution::Normal> {
 /// `erfc`, used here before, is only good to ~1e-10 relative (e.g. 8.6e-11 at
 /// z = -1).
 pub fn pnorm(q: f64, mean: f64, sd: f64, lower_tail: bool, log_p: bool) -> Result<f64> {
-    normal(mean, sd)?;
+    validate_normal(mean, sd)?;
     let z = (q - mean) / sd;
     // The requested tail is the upper tail at `t`.
     let t = if lower_tail { -z } else { z };
@@ -62,7 +56,13 @@ fn ln_upper_tail(z: f64) -> f64 {
 }
 
 pub fn dnorm(x: f64, mean: f64, sd: f64, log: bool) -> Result<f64> {
-    let dist = normal(mean, sd)?;
+    validate_normal(mean, sd)?;
+    let dist = statrs::distribution::Normal::new(mean, sd).map_err(|_| Error::InvalidParameter {
+        distribution: Distribution::Normal,
+        parameter: "sd".into(),
+        value: sd,
+        requirement: "rejected by statrs".into(),
+    })?;
 
     match log {
         true => Ok(dist.ln_pdf(x)),

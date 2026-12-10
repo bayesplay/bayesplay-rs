@@ -1,8 +1,7 @@
 use crate::distributions::beta::{ln_beta_accurate, ln_beta_tails};
-use crate::error::{Distribution, Error, Result, require};
+use crate::error::{Distribution, Result, require};
 
-fn binomial(size: f64, prob: f64) -> Result<statrs::distribution::Binomial> {
-    // `as u64` would silently truncate (or saturate) a non-integer or negative size.
+fn validate_binomial(size: f64, prob: f64) -> Result<()> {
     require(
         size >= 0.0 && size.fract() == 0.0 && size <= u64::MAX as f64,
         Distribution::Binomial,
@@ -16,13 +15,7 @@ fn binomial(size: f64, prob: f64) -> Result<statrs::distribution::Binomial> {
         "prob",
         prob,
         "must be between 0 and 1",
-    )?;
-    statrs::distribution::Binomial::new(prob, size as u64).map_err(|_| Error::InvalidParameter {
-        distribution: Distribution::Binomial,
-        parameter: "prob".into(),
-        value: prob,
-        requirement: "rejected by statrs".into(),
-    })
+    )
 }
 
 /// Binomial probability mass. As in R, the mass is 0 at any `x` that is not a
@@ -32,7 +25,7 @@ fn binomial(size: f64, prob: f64) -> Result<statrs::distribution::Binomial> {
 /// from `ln_beta_accurate`: statrs' `ln_pmf`, used here before, differenced
 /// log-gammas of ~1e6 at n = 1e5 and was off by 1.3e-10.
 pub fn dbinom(x: f64, size: f64, prob: f64, log: bool) -> Result<f64> {
-    binomial(size, prob)?;
+    validate_binomial(size, prob)?;
     if !(0.0..=size).contains(&x) || x.fract() != 0.0 {
         return Ok(if log { f64::NEG_INFINITY } else { 0.0 });
     }
@@ -51,7 +44,7 @@ pub fn dbinom(x: f64, size: f64, prob: f64, log: bool) -> Result<f64> {
 
 /// Binomial distribution function, from `P(X <= k) = I_{1-p}(n - k, k + 1)`
 pub fn pbinom(x: f64, size: f64, prob: f64, lower_tail: bool, log_p: bool) -> Result<f64> {
-    binomial(size, prob)?;
+    validate_binomial(size, prob)?;
     let (ln_lower, ln_upper) = if x.is_nan() {
         (f64::NAN, f64::NAN)
     } else if x < 0.0 {
